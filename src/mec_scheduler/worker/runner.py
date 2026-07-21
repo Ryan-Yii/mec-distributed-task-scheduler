@@ -45,7 +45,12 @@ class WorkerRunner:
         else:
             try:
                 handler = self.registry.get(task.task_type)
-                outcome = execute_with_timeout(handler, task.payload, task.timeout_seconds)
+                outcome = execute_with_timeout(
+                    handler,
+                    task.payload,
+                    task.timeout_seconds,
+                    cancel_requested=lambda: self.repository.get_task(task.id).cancel_requested,
+                )
                 outcome_kind, outcome_result, outcome_error = (
                     outcome.kind,
                     outcome.result,

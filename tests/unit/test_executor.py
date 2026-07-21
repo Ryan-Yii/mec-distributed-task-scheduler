@@ -21,3 +21,15 @@ def test_executor_enforces_actual_subprocess_timeout() -> None:
 
     assert outcome.kind is ExecutionOutcome.TIMEOUT
     assert time.monotonic() - started < 0.8
+
+
+def test_executor_bridges_cooperative_cancel_request() -> None:
+    outcome = execute_with_timeout(
+        builtin_registry.get("sleep"),
+        SleepPayload(seconds=1).model_dump(),
+        timeout_seconds=2,
+        cancel_requested=lambda: True,
+    )
+
+    assert outcome.kind is ExecutionOutcome.FAILURE
+    assert outcome.error == "task cancellation requested"
