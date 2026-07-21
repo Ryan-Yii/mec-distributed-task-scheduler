@@ -254,6 +254,16 @@ class TaskRepository:
             )
         )
 
+    def record_worker_outcome(self, worker_id: str, succeeded: bool) -> WorkerRecord:
+        """Increment durable worker outcome counters after a terminal execution attempt."""
+        current = self.get_worker(worker_id) or WorkerRecord(worker_id=worker_id)
+        updates = {
+            "completed_tasks": current.completed_tasks + int(succeeded),
+            "failed_tasks": current.failed_tasks + int(not succeeded),
+            "last_heartbeat_at": utc_now(),
+        }
+        return self.save_worker(current.model_copy(update=updates))
+
     def list_workers(self, offline_after_seconds: float) -> list[WorkerView]:
         """List all registrations with online state derived from heartbeat freshness."""
         try:

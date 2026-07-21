@@ -1,0 +1,9 @@
+FROM python:3.13-slim
+WORKDIR /app
+RUN useradd --create-home --uid 10001 appuser
+COPY pyproject.toml uv.lock README.md ./
+COPY src ./src
+RUN pip install --no-cache-dir .
+USER appuser
+EXPOSE 8501
+CMD ["streamlit", "run", "src/mec_scheduler/dashboard/app.py", "--server.address", "0.0.0.0"]

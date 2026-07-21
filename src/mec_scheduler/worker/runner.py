@@ -56,10 +56,13 @@ class WorkerRunner:
                 outcome_result = None
                 outcome_error = f"unsupported task type: {task.task_type}"
 
-        if task.cancel_requested:
+        # Reload after execution so a concurrent API cancellation request is honored.
+        latest_task = self.repository.get_task(task.id)
+        if latest_task.cancel_requested:
             self.repository.finish_task(task, TaskStatus.CANCELLED)
         elif outcome_kind is ExecutionOutcome.SUCCESS:
             self.repository.finish_task(task, TaskStatus.SUCCESS, result=outcome_result)
+            self.repository.record_worker_outcome(self.worker_id, succeeded=True)
         else:
             code = "TASK_TIMEOUT" if outcome_kind is ExecutionOutcome.TIMEOUT else "EXECUTION_ERROR"
             if task.retry_count < task.max_retries:
@@ -71,6 +74,7 @@ class WorkerRunner:
                     error_code=code,
                     error_message=outcome_error or "execution failed",
                 )
+                self.repository.record_worker_outcome(self.worker_id, succeeded=False)
         self.heartbeat.update(WorkerState.IDLE)
         return True
 

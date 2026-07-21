@@ -42,4 +42,6 @@ def test_worker_registers_and_completes_task() -> None:
     task = repository.get_task(queued.id)
     assert task.status is TaskStatus.SUCCESS
     assert task.result is not None
-    assert repository.get_worker("worker-a") is not None
+    worker = repository.get_worker("worker-a")
+    assert worker is not None
+    assert worker.completed_tasks == 1
