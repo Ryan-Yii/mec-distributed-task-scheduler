@@ -19,13 +19,15 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from redis import Redis
 
 from mec_scheduler.benchmarking import (
+    benchmark_policy_prefix,
     build_task_records,
+    delete_benchmark_namespace,
     generate_sleep_workload,
+    sanitized_redis_connection,
     summarize_records,
     workload_rows,
 )
@@ -40,13 +42,16 @@ def utc_timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def safe_redis_endpoint(redis_url: str) -> str:
-    """Keep credentials out of exported environment metadata."""
-    parsed = urlsplit(redis_url)
-    host = parsed.hostname or "localhost"
-    port = parsed.port or 6379
-    database = parsed.path or "/0"
-    return f"{parsed.scheme}://{host}:{port}{database}"
+def docker_version() -> str | None:
+    """Record the Docker CLI version when available, without host details."""
+    try:
+        return subprocess.check_output(
+            ["docker", "version", "--format", "{{.Client.Version}}"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
 
 
 def git_revision(project_root: Path) -> str | None:
@@ -57,13 +62,6 @@ def git_revision(project_root: Path) -> str | None:
         ).strip()
     except (OSError, subprocess.CalledProcessError):
         return None
-
-
-def delete_namespace(client: Redis, prefix: str) -> None:
-    """Delete only keys belonging to one ephemeral benchmark namespace."""
-    keys = list(client.scan_iter(match=f"{prefix}:*"))
-    if keys:
-        client.delete(*keys)
 
 
 def run_workers(
@@ -106,8 +104,8 @@ def run_policy(
     workload: list[Any],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Submit and execute the shared workload under one selected policy."""
-    prefix = f"{namespace}:{policy.value}"
-    delete_namespace(client, prefix)
+    prefix = benchmark_policy_prefix(namespace, policy)
+    delete_benchmark_namespace(client, prefix)
     repository = TaskRepository(client, prefix=prefix)
     repository.set_policy(policy)
     records = build_task_records(workload)
@@ -126,6 +124,8 @@ def run_policy(
     summary = summarize_records(persisted, elapsed)
     if summary["completion_count"] != len(records):
         raise RuntimeError(f"{policy.value} left tasks unfinished: {summary}")
+    if summary["success_count"] != len(records):
+        raise RuntimeError(f"{policy.value} completed a task unsuccessfully: {summary}")
     raw_records = [
         task.model_dump(mode="json") for task in sorted(persisted, key=lambda task: task.id)
     ]
@@ -183,9 +183,11 @@ def main() -> int:
         "git_revision": git_revision(project_root),
         "python": sys.version,
         "platform": platform.platform(),
-        "redis_endpoint": safe_redis_endpoint(arguments.redis_url),
+        "docker_version": docker_version(),
+        "redis_connection": sanitized_redis_connection(arguments.redis_url),
         "redis_version": client.info().get("redis_version"),
         "namespace": namespace,
+        "policies": [policy.value for policy in SchedulingPolicyName],
         "workload": {
             "task_type": "sleep",
             "seed": arguments.seed,
@@ -224,7 +226,7 @@ def main() -> int:
         return 0
     finally:
         for policy in SchedulingPolicyName:
-            delete_namespace(client, f"{namespace}:{policy.value}")
+            delete_benchmark_namespace(client, benchmark_policy_prefix(namespace, policy))
         client.close()
 
 

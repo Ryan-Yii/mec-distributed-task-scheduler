@@ -43,7 +43,11 @@ Docker Compose uses a scalable worker service:
 docker compose up --build --scale worker=3
 ~~~
 
-Open FastAPI at <http://localhost:8000>, OpenAPI at <http://localhost:8000/docs>, and Streamlit at <http://localhost:8501>. To retain Redis data when stopping:
+- FastAPI service: <http://localhost:8000>
+- OpenAPI documentation: <http://localhost:8000/docs>
+- Streamlit dashboard: <http://localhost:8501>
+
+These are the default Compose ports from `docker-compose.yml`; local process settings are configurable through `API_BASE_URL` and `REDIS_URL`. To retain Redis data when stopping:
 
 ~~~bash
 docker compose down
@@ -87,13 +91,25 @@ uv run python scripts/benchmark_policies.py \
 
 It reports throughput, mean/P50/P95 queue wait, mean/P95 turnaround, task completion outcomes, retry and timeout counts, and per-worker task counts when those values can be derived from persisted lifecycle timestamps. See [benchmarking.md](docs/benchmarking.md) for the workload design, output schema, and interpretation limits.
 
-Measurements from a local Redis or Docker Compose environment demonstrate the workflow only; they do not establish universal policy superiority. No example results are committed because this branch has not generated them in the target environment.
+A compact, real local example is committed in [docs/examples/benchmark](docs/examples/benchmark), together with a validator that reconstructs its summaries from raw records:
+
+~~~bash
+uv run python scripts/validate_benchmark_output.py docs/examples/benchmark
+~~~
+
+| Policy | Completed tasks | Mean queue wait (s) | Mean turnaround (s) |
+| --- | ---: | ---: | ---: |
+| FIFO | 12 | 0.410 | 0.664 |
+| SJF | 12 | 0.378 | 0.624 |
+| Priority | 12 | 0.405 | 0.654 |
+
+These measurements describe one local environment and demonstrate the benchmarking workflow only. They are not portable system-performance claims and do not establish universal policy superiority.
 
 ## Demo
 
-1. Start Compose and confirm /ready plus three online workers at /api/v1/workers.
+1. Start Compose and confirm `GET /ready` plus three online workers at `GET /api/v1/workers`, both relative to the FastAPI base URL (`http://localhost:8000` by default).
 2. Use the dashboard Generate demo batch, or run uv run python scripts/smoke_test.py.
-3. Inspect state transitions, worker assignment, retries, and the current policy in the dashboard or through GET /api/v1/stats.
+3. Inspect state transitions, worker assignment, retries, and the current policy in the dashboard or through `GET /api/v1/stats` at the same base URL. Runnable examples are in [docs/api-examples.md](docs/api-examples.md).
 4. Stop with docker compose down.
 
 ## Testing
@@ -108,7 +124,7 @@ Not implemented: network-aware MEC placement; device or edge/cloud topology mode
 
 ## Roadmap
 
-- **Phase 1.1: research-grade system benchmarking** - repeatable workloads, policy latency/throughput measurements, and failure-injection experiments.
+- **Phase 1.1: reproducible policy benchmarking** - completed deterministic workload generation, isolated namespaces, exported raw records, summary reconstruction, and local-example documentation; failure injection remains future work.
 - **Phase 2: MEC-aware scheduling** - edge-node metadata, capacity/load, deadline-aware placement, network/execution latency, energy/QoE metrics, and dynamic workloads.
 - **Phase 3: learning-based scheduling** - controlled ML workloads, contextual or RL policies, generalization tests, safety fallbacks, and comparison with rules and optimization.
 

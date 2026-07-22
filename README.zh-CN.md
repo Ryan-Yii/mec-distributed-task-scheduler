@@ -41,7 +41,11 @@
 docker compose up --build --scale worker=3
 ~~~
 
-打开 FastAPI <http://localhost:8000>、API 文档 <http://localhost:8000/docs> 和 Streamlit <http://localhost:8501>。停止但保留数据：
+- FastAPI 服务：<http://localhost:8000>
+- OpenAPI 文档：<http://localhost:8000/docs>
+- Streamlit dashboard：<http://localhost:8501>
+
+这些是 `docker-compose.yml` 中的默认端口；本地进程可通过 `API_BASE_URL` 和 `REDIS_URL` 配置。停止但保留数据：
 
 ~~~bash
 docker compose down
@@ -70,7 +74,13 @@ uv run python scripts/benchmark_policies.py \
 
 输出包括 throughput、mean/P50/P95 queue wait、mean/P95 turnaround、完成状态、retry/timeout 和每个 Worker 的任务数，仅报告可由真实生命周期时间戳推导的指标。设计与边界见 [benchmarking.md](docs/benchmarking.md)。
 
-本地 Redis 或 Docker Compose 的一次测量只用于展示 benchmark 流程，不能作为策略普遍优劣的结论。本分支未在目标环境产生结果，因此不提交示例结果。
+仓库在 [docs/examples/benchmark](docs/examples/benchmark) 提交了一组小型、真实的本地示例结果，并提供从原始任务记录重建摘要的验证命令：
+
+~~~bash
+uv run python scripts/validate_benchmark_output.py docs/examples/benchmark
+~~~
+
+这些测量描述一个本地环境，仅用于展示 benchmarking workflow。它们不是可迁移的系统性能结论，也不能证明任何策略具有普遍优势。
 
 ## 当前范围与非目标
 
@@ -80,7 +90,7 @@ uv run python scripts/benchmark_policies.py \
 
 ## 路线图
 
-- **Phase 1.1：研究级系统 benchmark** - 可重复 workload、策略 latency/throughput 记录、failure injection。
+- **Phase 1.1：可复现策略 benchmark** - 已完成确定性 workload、隔离 namespace、原始记录导出、摘要重建和本地示例文档；failure injection 仍是后续工作。
 - **Phase 2：MEC-aware scheduling** - edge node metadata、capacity/load、deadline-aware placement、network/execution latency、energy/QoE metrics 和动态 workload。
 - **Phase 3：learning-based scheduling** - 受控 ML workload、contextual/RL policy、generalization tests、safety fallback，以及与规则和优化方法的比较。
 

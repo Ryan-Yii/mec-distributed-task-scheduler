@@ -6,12 +6,11 @@ The current system covers typed task submission, Redis records and queueing, FIF
 
 It is a research-oriented distributed-systems implementation, not a production HA or multi-region platform. It does not yet model MEC network topology, placement, bandwidth, transmission energy, QoE, or arbitrary ML training workloads.
 
-## Phase 1.1: Research-Grade System Benchmarking
+## Phase 1.1: Reproducible Policy Benchmarking
 
-- Repeatable workload generation and isolated policy benchmarking.
-- Queue-wait, turnaround, throughput, completion, retry, timeout, and worker-distribution metrics.
-- Documented local-environment interpretation limits.
-- Failure-injection experiments and recovery behavior after the current lifecycle foundation is stable.
+- Completed: repeatable workload generation and isolated FIFO/SJF/Priority benchmarking.
+- Completed: exported raw records, reconstructable queue-wait/turnaround/throughput summaries, and local-environment interpretation limits.
+- Next: failure-injection experiments and recovery behavior after the current lifecycle foundation is stable.
 
 ## Phase 2: MEC-Aware Scheduling
 

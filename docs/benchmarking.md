@@ -28,7 +28,7 @@ Database 15 is only a default. The script never issues FLUSHDB, FLUSHALL, docker
 
 | File | Contents |
 | --- | --- |
-| config.json | Seed, task/worker counts, Redis endpoint without credentials, revision, and interpretation boundary |
+| config.json | Seed, task/worker counts, sanitized Redis connection settings, revision, and interpretation boundary |
 | workload.json | The shared fixed workload |
 | summary.json | Per-policy metrics from persisted task records |
 | task_records.json | Raw serialized lifecycle records per policy |
@@ -41,7 +41,13 @@ Reported metrics are derived from real task timestamps:
 - Turnaround = finished_at minus queued_at; mean and P95 use only records with both timestamps.
 - Completion outcomes, retry count, timeout count, and per-worker task counts come from persisted records.
 
-The percentile implementation uses linear interpolation over sorted values. The script fails if a policy leaves a submitted task non-terminal.
+The percentile implementation uses linear interpolation over sorted values. The script fails if a policy leaves a submitted task non-terminal or reports any non-successful task. To independently rebuild each summary from its raw records, run:
+
+~~~bash
+uv run python scripts/validate_benchmark_output.py benchmark-results/local
+~~~
+
+The validator checks the shared workload IDs and task fields across all policies, lifecycle timestamp ordering, terminal status, finite metrics, and every summary field derived from raw records.
 
 ## Interpretation Limits
 

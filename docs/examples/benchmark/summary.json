@@ -1,0 +1,104 @@
+{
+  "metadata": {
+    "docker_version": "29.6.2",
+    "git_revision": "62ca488167015dcbd4de85e3ca00d3b7a49c03b4",
+    "interpretation": "These measurements describe one local Redis environment and demonstrate the benchmarking workflow; they do not establish universal policy superiority.",
+    "namespace": "benchmark:20260722T094639009771",
+    "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+    "policies": [
+      "fifo",
+      "shortest_job_first",
+      "priority"
+    ],
+    "python": "3.13.14 (main, Jul 18 2026, 16:56:45) [Clang 22.1.3 ]",
+    "redis_connection": {
+      "database": "15",
+      "port": 16379,
+      "scheme": "redis"
+    },
+    "redis_version": "7.4.9",
+    "started_at": "2026-07-22T09:46:39.010054+00:00",
+    "workload": {
+      "max_seconds": 0.2,
+      "min_seconds": 0.1,
+      "seed": 20260722,
+      "task_count": 12,
+      "task_type": "sleep",
+      "worker_count": 3
+    }
+  },
+  "policies": [
+    {
+      "cancelled_count": 0,
+      "completion_count": 12,
+      "elapsed_seconds": 1.0902478329990117,
+      "failed_count": 0,
+      "finished_at": "2026-07-22T09:46:40.211586+00:00",
+      "mean_queue_wait_seconds": 0.40996933333333335,
+      "mean_turnaround_seconds": 0.6636915,
+      "p50_queue_wait_seconds": 0.39324349999999997,
+      "p95_queue_wait_seconds": 0.8577564999999999,
+      "p95_turnaround_seconds": 1.0719173,
+      "per_worker_task_count": {
+        "benchmark-worker-1": 4,
+        "benchmark-worker-2": 4,
+        "benchmark-worker-3": 4
+      },
+      "policy": "fifo",
+      "retry_count": 0,
+      "started_at": "2026-07-22T09:46:39.121302+00:00",
+      "success_count": 12,
+      "task_count": 12,
+      "throughput_tasks_per_second": 11.006671728015146,
+      "timeout_count": 0
+    },
+    {
+      "cancelled_count": 0,
+      "completion_count": 12,
+      "elapsed_seconds": 1.1075927919991955,
+      "failed_count": 0,
+      "finished_at": "2026-07-22T09:46:41.321633+00:00",
+      "mean_queue_wait_seconds": 0.37842533333333334,
+      "mean_turnaround_seconds": 0.6236319166666666,
+      "p50_queue_wait_seconds": 0.364595,
+      "p95_queue_wait_seconds": 0.7700686999999999,
+      "p95_turnaround_seconds": 1.0459566999999999,
+      "per_worker_task_count": {
+        "benchmark-worker-1": 4,
+        "benchmark-worker-2": 4,
+        "benchmark-worker-3": 4
+      },
+      "policy": "shortest_job_first",
+      "retry_count": 0,
+      "started_at": "2026-07-22T09:46:40.214025+00:00",
+      "success_count": 12,
+      "task_count": 12,
+      "throughput_tasks_per_second": 10.834306693473604,
+      "timeout_count": 0
+    },
+    {
+      "cancelled_count": 0,
+      "completion_count": 12,
+      "elapsed_seconds": 1.0548552909967839,
+      "failed_count": 0,
+      "finished_at": "2026-07-22T09:46:42.379882+00:00",
+      "mean_queue_wait_seconds": 0.4047915833333333,
+      "mean_turnaround_seconds": 0.6544689166666667,
+      "p50_queue_wait_seconds": 0.41398349999999995,
+      "p95_queue_wait_seconds": 0.8032142999999999,
+      "p95_turnaround_seconds": 1.04182155,
+      "per_worker_task_count": {
+        "benchmark-worker-1": 4,
+        "benchmark-worker-2": 4,
+        "benchmark-worker-3": 4
+      },
+      "policy": "priority",
+      "retry_count": 0,
+      "started_at": "2026-07-22T09:46:41.325012+00:00",
+      "success_count": 12,
+      "task_count": 12,
+      "throughput_tasks_per_second": 11.375967966810517,
+      "timeout_count": 0
+    }
+  ]
+}
