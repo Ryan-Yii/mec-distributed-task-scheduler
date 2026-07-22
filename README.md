@@ -1,5 +1,10 @@
 # MEC Distributed Task Scheduler
 
+[![CI](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/actions/workflows/ci.yml/badge.svg)](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Ryan-Yii/mec-distributed-task-scheduler?label=release)](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/releases/tag/v0.1.0)
+
 [中文文档](README.zh-CN.md)
 
 MEC Distributed Task Scheduler is a research and teaching MVP that demonstrates safe,
@@ -22,6 +27,13 @@ dashboard observability. Redis is deliberately the only state store in Phase 1.
 - Atomic task claiming, real child-process timeout, retries, and cooperative cancellation.
 - Streamlit pages: Overview, Submit Task, Task Monitor, Workers.
 - Docker Compose, pytest, Ruff, an end-to-end smoke test, and GitHub Actions.
+
+## Verified release snapshot
+
+`30 automated tests passed locally.` A real Redis atomic-claim integration scenario was
+additionally verified inside the Docker Compose network, followed by an end-to-end smoke test
+across three workers. The checks documented here are reproducible; no coverage or download
+claims are implied.
 
 ## Architecture
 
@@ -124,6 +136,24 @@ No file uploads, arbitrary code, scikit-learn, or PyTorch are accepted.
 See [API examples](docs/api-examples.md). Run all local tests with `uv run pytest -q`; real
 Redis integration tests require `TEST_REDIS_URL`, and are automatically skipped when absent.
 
+## Screenshots
+
+The following images are captured from the running Compose stack:
+
+![Overview](docs/images/overview.png)
+
+![Task Monitor](docs/images/task-monitor.png)
+
+![Workers](docs/images/workers.png)
+
+![FastAPI docs](docs/images/api-docs.png)
+
+<details>
+<summary>Submit Task</summary>
+
+![Submit Task](docs/images/submit-task.png)
+</details>
+
 ## Structure
 
 ```text
@@ -146,5 +176,3 @@ Phase 1 has no authentication, multi-tenancy, file uploads, cross-region deploym
 HA Redis, Kubernetes, metrics stack, dynamic scheduling, or forced termination of running work.
 Running cancellation is cooperative. [The roadmap](docs/roadmap.md) defines Phase 2's controlled
 `ml_training` extension with scikit-learn through the existing TaskHandler/TaskRegistry interfaces.
-
-可在实际运行后添加截图。

@@ -1,5 +1,10 @@
 # MEC 分布式任务调度平台
 
+[![CI](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/actions/workflows/ci.yml/badge.svg)](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Ryan-Yii/mec-distributed-task-scheduler?label=release)](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/releases/tag/v0.1.0)
+
 [English README](README.md)
 
 这是一个用于 GitHub 展示、本科科研和后续 ML Systems 扩展的研究与教学 MVP，不是生产级
@@ -15,6 +20,11 @@
 - 原子领取避免重复执行；真实子进程超时；重试记录；运行中协作式取消。
 - Streamlit 四页控制台：Overview、Submit Task、Task Monitor、Workers。
 - Docker Compose、pytest、Ruff、烟雾测试和 GitHub Actions。
+
+## 已验证的发布快照
+
+本地通过了 `30 automated tests passed locally.`；此外在 Docker Compose 网络内真实验证了
+Redis 原子领取场景，并完成了三个 Worker 的端到端 smoke test。这里不声称覆盖率或下载量。
 
 ## 架构
 
@@ -97,4 +107,20 @@ FIFO 按创建时间；SJF 按预计时长；Priority 按较高优先级。相�
 scikit-learn 的受控 `ml_training` 任务：选择数据集、模型和超参数，保存指标和模型元数据，
 并在 Streamlit 展示训练过程和评估。详见[路线图](docs/roadmap.md)。
 
-可在实际运行后添加截图。
+## 截图
+
+以下截图均来自实际运行中的 Compose 平台：
+
+![Overview](docs/images/overview.png)
+
+![Task Monitor](docs/images/task-monitor.png)
+
+![Workers](docs/images/workers.png)
+
+![FastAPI 文档](docs/images/api-docs.png)
+
+<details>
+<summary>Submit Task</summary>
+
+![Submit Task](docs/images/submit-task.png)
+</details>

@@ -4,6 +4,13 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+.DS_Store
 work/
 outputs/
+*.log
+logs/
+redis-data/
+docs/images/*.jpg
+docs/images/*.jpeg
+docs/images/*.webp
 *.egg-info/
