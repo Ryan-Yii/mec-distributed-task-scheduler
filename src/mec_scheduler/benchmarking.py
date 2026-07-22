@@ -140,6 +140,30 @@ def sanitized_redis_connection(redis_url: str) -> dict[str, int | str]:
     }
 
 
+def environment_metadata(run_metadata: dict[str, Any]) -> dict[str, Any]:
+    """Export required local facts without a namespace or connection identifier."""
+    workload = dict(run_metadata["workload"])
+    return {
+        "date_utc": str(run_metadata["started_at"]).split("T", maxsplit=1)[0],
+        "environment_type": "local isolated Redis benchmark",
+        "git_revision": run_metadata["git_revision"],
+        "platform": run_metadata["platform"],
+        "python": run_metadata["python"],
+        "docker_version": run_metadata["docker_version"],
+        "redis_version": run_metadata["redis_version"],
+        "worker_count": workload["worker_count"],
+        "benchmark_seed": workload["seed"],
+        "task_count": workload["task_count"],
+        "task_type": workload["task_type"],
+        "duration_seconds": {
+            "minimum": workload["min_seconds"],
+            "maximum": workload["max_seconds"],
+        },
+        "policies": run_metadata["policies"],
+        "interpretation": run_metadata["interpretation"],
+    }
+
+
 def benchmark_policy_prefix(namespace: str, policy: SchedulingPolicyName) -> str:
     """Build a namespaced benchmark prefix that cannot overlap normal scheduler keys."""
     if not namespace.startswith("benchmark:"):

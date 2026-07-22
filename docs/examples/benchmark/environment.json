@@ -1,6 +1,12 @@
 {
+  "benchmark_seed": 20260722,
+  "date_utc": "2026-07-22",
   "docker_version": "29.6.2",
-  "environment_type": "isolated local Docker Redis example",
+  "duration_seconds": {
+    "maximum": 0.2,
+    "minimum": 0.1
+  },
+  "environment_type": "local isolated Redis benchmark",
   "git_revision": "62ca488167015dcbd4de85e3ca00d3b7a49c03b4",
   "interpretation": "These measurements describe one local Redis environment and demonstrate the benchmarking workflow; they do not establish universal policy superiority.",
   "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
@@ -10,18 +16,8 @@
     "priority"
   ],
   "python": "3.13.14 (main, Jul 18 2026, 16:56:45) [Clang 22.1.3 ]",
-  "redis_connection": {
-    "database": "15",
-    "port": 16379,
-    "scheme": "redis"
-  },
   "redis_version": "7.4.9",
-  "workload": {
-    "max_seconds": 0.2,
-    "min_seconds": 0.1,
-    "seed": 20260722,
-    "task_count": 12,
-    "task_type": "sleep",
-    "worker_count": 3
-  }
+  "task_count": 12,
+  "task_type": "sleep",
+  "worker_count": 3
 }

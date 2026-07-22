@@ -26,6 +26,7 @@ from mec_scheduler.benchmarking import (
     benchmark_policy_prefix,
     build_task_records,
     delete_benchmark_namespace,
+    environment_metadata,
     generate_sleep_workload,
     sanitized_redis_connection,
     summarize_records,
@@ -220,8 +221,7 @@ def main() -> int:
             all_records[policy.value] = records
         write_json(output_dir / "summary.json", {"metadata": run_metadata, "policies": summaries})
         write_json(output_dir / "task_records.json", all_records)
-        run_metadata["finished_at"] = utc_timestamp()
-        write_json(output_dir / "environment.json", run_metadata)
+        write_json(output_dir / "environment.json", environment_metadata(run_metadata))
         print(f"Benchmark completed: {output_dir}")
         return 0
     finally:

@@ -7,6 +7,7 @@ from mec_scheduler.benchmarking import (
     benchmark_policy_prefix,
     build_task_records,
     delete_benchmark_namespace,
+    environment_metadata,
     generate_sleep_workload,
     percentile,
     sanitized_redis_connection,
@@ -76,6 +77,38 @@ def test_sanitized_redis_connection_excludes_credentials_and_host() -> None:
         "port": 6380,
         "database": "15",
     }
+
+
+def test_environment_metadata_contains_required_facts_without_connection_identifiers() -> None:
+    metadata = environment_metadata(
+        {
+            "started_at": "2026-07-22T09:46:39+00:00",
+            "git_revision": "abc123",
+            "platform": "test-platform",
+            "python": "test-python",
+            "docker_version": "29.6.2",
+            "redis_version": "7.4.9",
+            "policies": ["fifo", "shortest_job_first", "priority"],
+            "interpretation": "local only",
+            "workload": {
+                "task_type": "sleep",
+                "seed": 20260722,
+                "task_count": 12,
+                "worker_count": 3,
+                "min_seconds": 0.1,
+                "max_seconds": 0.2,
+            },
+            "redis_connection": {"host": "should-not-be-present"},
+            "namespace": "benchmark:should-not-be-present",
+        }
+    )
+
+    assert metadata["date_utc"] == "2026-07-22"
+    assert metadata["worker_count"] == 3
+    assert metadata["benchmark_seed"] == 20260722
+    assert metadata["policies"] == ["fifo", "shortest_job_first", "priority"]
+    assert "redis_connection" not in metadata
+    assert "namespace" not in metadata
 
 
 def test_benchmark_cleanup_is_limited_to_its_own_namespace() -> None:
