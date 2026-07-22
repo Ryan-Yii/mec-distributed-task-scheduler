@@ -2,37 +2,71 @@
 
 ## Components
 
-```mermaid
+~~~mermaid
 flowchart TD
-  User["User / Streamlit"] --> API["FastAPI API"]
-  API --> Redis["Redis state store"]
-  Redis --> Queue["Scheduler / Queue"]
-  Queue --> W1["Worker 1"]
-  Queue --> W2["Worker 2"]
-  Queue --> W3["Worker 3"]
-  W1 --> Redis
-  W2 --> Redis
-  W3 --> Redis
-```
+  User --> API
+  API --> Repository
+  Repository --> Redis
+  WorkerRunner --> Repository
+  WorkerRunner --> ChildProcess
+  ChildProcess --> WorkerRunner
+  API --> Streamlit
+~~~
 
-Streamlit makes HTTP calls only. FastAPI validates Pydantic requests and delegates persistence
-to `TaskRepository`. Workers claim work using a Redis `WATCH/MULTI` transaction, run only a
-registered handler in a child process, then store the lifecycle result in Redis.
+Streamlit makes HTTP calls only. FastAPI validates Pydantic requests and delegates persistence to TaskRepository. A worker uses claim_next to atomically select an eligible queue record, executes only a registered handler in a child process, then persists the terminal or retry lifecycle result.
 
-## Redis keys
+## Task Lifecycle
+
+~~~mermaid
+stateDiagram-v2
+  [*] --> PENDING
+  PENDING --> QUEUED: submit
+  PENDING --> CANCELLED: cancel
+  QUEUED --> RUNNING: atomic claim
+  QUEUED --> CANCELLED: cancel
+  RUNNING --> QUEUED: retryable failure or timeout
+  RUNNING --> SUCCESS: handler succeeds
+  RUNNING --> FAILED: retries exhausted
+  RUNNING --> CANCELLED: cancellation observed
+  SUCCESS --> [*]
+  FAILED --> [*]
+  CANCELLED --> [*]
+~~~
+
+These arrows match domain/state_machine.py. Retrying increments retry_count, stores an ErrorRecord, clears the result, and returns the record to the queue. A cancellation request while a task is running sets a flag; a worker observes it while bridging cooperative cancellation to the child handler.
+
+## Redis Keys
 
 | Key | Type | Purpose |
 | --- | --- | --- |
-| `mec:task:{id}` | String JSON | Full task lifecycle record |
-| `mec:tasks` | Set | All task IDs |
-| `mec:queue` | Sorted set | Queued IDs; claim sorts records using the live policy |
-| `mec:worker:{id}` | String JSON | Worker registration, heartbeat, current work |
-| `mec:workers` | Set | All worker IDs |
-| `mec:settings:policy` | String | `fifo`, `shortest_job_first`, or `priority` |
+| mec:task:{id} | String JSON | Full task lifecycle record |
+| mec:tasks | Set | All task IDs |
+| mec:queue | Sorted set | Queued IDs; the live policy ranks loaded records at claim time |
+| mec:worker:{id} | String JSON | Worker registration, heartbeat, current work |
+| mec:workers | Set | All worker IDs |
+| mec:settings:policy | String | fifo, shortest_job_first, or priority |
 
-## Reliability boundaries
+The benchmark uses the same key schema under unique benchmark:... prefixes rather than the normal mec prefix.
 
-An atomic claim prevents two workers from receiving the same queued record. State transitions
-are centralized. Heartbeat age calculates online/offline state. A task process is terminated
-on timeout. Cancellation is immediate before execution and cooperative while running; it does
-not forcibly interrupt arbitrary work. Redis is the only state store in this MVP.
+## Atomic Claim and Policy Ordering
+
+TaskRepository.claim_next watches the queue and queued task records, loads candidates, applies the current configured policy, and then transactionally removes the selected ID from the queue and writes a RUNNING record. A conflicting claim or cancellation invalidates the watched transaction and is retried.
+
+| Policy | Primary order | Stable tie-break |
+| --- | --- | --- |
+| FIFO | Earlier creation | Task ID |
+| SJF | Lower estimated duration | Earlier creation, task ID |
+| Priority | Higher priority | Earlier creation, task ID |
+
+This protects against two workers successfully claiming the same queued record. It is not end-to-end exactly-once processing.
+
+## Failure Modes and Boundaries
+
+- A worker can crash after a successful claim and before a terminal write; the record can remain RUNNING. Phase 1 has no lease or automatic recovery.
+- A timeout terminates the scheduler child process. It cannot roll back external effects a handler may already have produced.
+- Running cancellation is cooperative; only handlers that reach a cancellation check can stop early.
+- Heartbeat expiry changes the displayed online/offline state but does not reclaim work.
+- Redis is the sole Phase 1 store. Redis data loss removes task, queue, policy, and worker state.
+- The system provides no authentication, multi-tenancy, HA Redis, Kubernetes orchestration, or production security controls.
+
+These explicit boundaries keep the implementation suitable as a research-oriented distributed-systems foundation while avoiding production-system claims.

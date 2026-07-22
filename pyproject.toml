@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "mec-distributed-task-scheduler"
 version = "0.1.0"
-description = "A research and teaching MVP for Redis-backed distributed task scheduling."
+description = "Research-oriented Redis-backed distributed task scheduling with policy benchmarks."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
