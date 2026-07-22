@@ -41,7 +41,11 @@
 docker compose up --build --scale worker=3
 ~~~
 
-打开 FastAPI <http://localhost:8000>、API 文档 <http://localhost:8000/docs> 和 Streamlit <http://localhost:8501>。停止但保留数据：
+- FastAPI 服务：`http://localhost:8000`
+- OpenAPI 文档：`http://localhost:8000/docs`
+- Streamlit dashboard：`http://localhost:8501`
+
+这些是默认 Docker Compose 端口。停止但保留数据：
 
 ~~~bash
 docker compose down
@@ -58,19 +62,20 @@ uv run ruff format --check .
 uv run pytest -q
 ~~~
 
-## 可复现策略基准
+## 计划中的 Phase 1.1 Benchmark
 
-benchmark 使用相同的固定随机种子、受限 sleep workload，分别执行 FIFO、SJF 和 Priority。每个策略使用临时、隔离的 Redis namespace，并向指定目录导出 workload、配置、原始任务记录、汇总和环境元数据。
+当前 Phase 1 提供调度与执行系统基础。后续 Phase 1.1 将统一完成研究级策略
+benchmark，包括：
 
-~~~bash
-uv run python scripts/benchmark_policies.py \
-  --task-count 24 --worker-count 3 --seed 20260722 \
-  --output-dir benchmark-results/local
-~~~
+- 确定性和可重复 workload；
+- 多随机种子重复运行；
+- FIFO、SJF、Priority 对比；
+- 多种任务分布和 Worker 数量；
+- queue wait、turnaround、throughput、fairness、retry 和 timeout；
+- 故障注入与恢复实验；
+- 原始记录重建验证和明确的解释边界。
 
-输出包括 throughput、mean/P50/P95 queue wait、mean/P95 turnaround、完成状态、retry/timeout 和每个 Worker 的任务数，仅报告可由真实生命周期时间戳推导的指标。设计与边界见 [benchmarking.md](docs/benchmarking.md)。
-
-本地 Redis 或 Docker Compose 的一次测量只用于展示 benchmark 流程，不能作为策略普遍优劣的结论。本分支未在目标环境产生结果，因此不提交示例结果。
+当前 `main` 不报告任何策略性能实验结果。
 
 ## 当前范围与非目标
 
