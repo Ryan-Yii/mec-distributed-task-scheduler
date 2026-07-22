@@ -7,172 +7,115 @@
 
 [中文文档](README.zh-CN.md)
 
-MEC Distributed Task Scheduler is a research and teaching MVP that demonstrates safe,
-Redis-backed distributed task scheduling. It is intended for GitHub presentation, undergraduate
-research practice, and later ML Systems extensions - not production deployment.
+MEC Distributed Task Scheduler is a research-oriented reference implementation for studying reliable distributed task execution and policy-controlled scheduling. Phase 1 focuses on transparent system mechanics and reproducible behavior rather than production deployment.
 
-## Why this project
+## System Snapshot
 
-The project makes the important mechanics visible: typed task validation, a central state
-machine, policy-controlled claiming, worker heartbeats, retry records, timeout isolation, and
-dashboard observability. Redis is deliberately the only state store in Phase 1.
+| Area | Implementation |
+| --- | --- |
+| Control plane | FastAPI |
+| State and queue | Redis |
+| Execution | Scalable workers |
+| Policies | FIFO, Shortest Job First, Priority |
+| Reliability | Atomic claim, retries, timeout, heartbeats |
+| Observability | Streamlit dashboard |
+| Deployment | Docker Compose |
+| Verification | pytest, real-Redis tests, smoke test, CI |
 
-## Features
+The current Phase 1 system is a general distributed task-scheduling foundation. It does not yet model wireless links, mobile devices, edge/cloud placement, transmission energy, or MEC offloading decisions. It also does not yet run arbitrary model training; its architecture is a controlled foundation for later ML workload handlers and scheduling research.
 
-- FastAPI API with automatic docs and uniform errors.
-- Redis task records, queue, worker heartbeats, policy, and statistics.
-- FIFO, Shortest Job First, and Priority policies; each uses a stable creation-time tie break.
-- Three bounded built-in tasks: `sleep`, deterministic prime-count `compute`, and numeric
-  `data_processing` statistics.
-- Atomic task claiming, real child-process timeout, retries, and cooperative cancellation.
-- Streamlit pages: Overview, Submit Task, Task Monitor, Workers.
-- Docker Compose, pytest, Ruff, an end-to-end smoke test, and GitHub Actions.
+## Reliability Properties
 
-## Verified release snapshot
+- **Atomic claim:** Redis WATCH/MULTI makes a queued record unavailable to competing successful claimers before it becomes RUNNING.
+- **Lifecycle rules:** one state machine permits PENDING -> QUEUED -> RUNNING -> SUCCESS, FAILED, or CANCELLED, with a retry path from RUNNING back to QUEUED.
+- **Stable policies:** FIFO, SJF, and Priority use documented creation-time and task-ID tie-breaks.
+- **Worker liveness:** workers register and refresh heartbeats; online/offline display is derived from heartbeat age.
+- **Execution boundary:** registered tasks run in a child process with a real timeout. Running cancellation is cooperative and depends on handlers checking the cancellation signal.
+- **Single source of truth:** Phase 1 task records, queue membership, policy, and worker state live in Redis.
 
-`30 automated tests passed locally.` A real Redis atomic-claim integration scenario was
-additionally verified inside the Docker Compose network, followed by an end-to-end smoke test
-across three workers. The checks documented here are reproducible; no coverage or download
-claims are implied.
+This is not end-to-end exactly-once execution. A process failure after a claim can leave a record RUNNING; no automatic lease recovery is currently implemented. Handlers with external side effects need their own idempotency design. Redis persistence loss removes Phase 1 state. These boundaries are intentional research-system limitations, not production guarantees.
+
+## Quick Start
+
+Docker Compose uses a scalable worker service:
+
+~~~bash
+docker compose up --build --scale worker=3
+~~~
+
+Open FastAPI at <http://localhost:8000>, OpenAPI at <http://localhost:8000/docs>, and Streamlit at <http://localhost:8501>. To retain Redis data when stopping:
+
+~~~bash
+docker compose down
+~~~
+
+The project never removes volumes automatically. Only use docker compose down -v when you explicitly want to discard the named demonstration volume.
+
+For local development:
+
+~~~bash
+uv sync --all-groups
+uv run ruff check .
+uv run ruff format --check .
+uv run pytest -q
+~~~
 
 ## Architecture
 
-```mermaid
+~~~mermaid
 flowchart TD
-  User["User / Streamlit"] --> API["FastAPI"]
-  API --> Redis["Redis"]
-  Redis --> Queue["Scheduler / Queue"]
-  Queue --> W1["Worker 1"]
-  Queue --> W2["Worker 2"]
-  Queue --> W3["Worker 3"]
-  W1 --> Redis
-  W2 --> Redis
-  W3 --> Redis
-```
+  User --> API
+  API --> Repository
+  Repository --> Redis
+  WorkerRunner --> Repository
+  WorkerRunner --> ChildProcess
+  ChildProcess --> WorkerRunner
+  API --> Streamlit
+~~~
 
-See [architecture documentation](docs/architecture.md) for storage keys and reliability notes.
+See [architecture documentation](docs/architecture.md) for keys, legal task transitions, atomic-claim behavior, and failure modes.
 
-## Technology stack
+## Reproducible Policy Benchmark
 
-Python 3.10+, FastAPI, Pydantic v2, redis-py, Redis, Streamlit, Docker Compose, pytest, httpx,
-Ruff, uv, and GitHub Actions.
+The benchmark runs the same fixed-seed, bounded sleep workload separately under FIFO, SJF, and Priority, with an isolated temporary Redis namespace per policy. It exports workload, configuration, raw task records, summaries, and environment metadata to a caller-chosen directory.
 
-## Quick start
+~~~bash
+uv run python scripts/benchmark_policies.py \
+  --task-count 24 --worker-count 3 --seed 20260722 \
+  --output-dir benchmark-results/local
+~~~
 
-Docker Compose uses a scalable worker service. The main startup command intentionally specifies
-the three default workers:
+It reports throughput, mean/P50/P95 queue wait, mean/P95 turnaround, task completion outcomes, retry and timeout counts, and per-worker task counts when those values can be derived from persisted lifecycle timestamps. See [benchmarking.md](docs/benchmarking.md) for the workload design, output schema, and interpretation limits.
 
-```bash
-docker compose up --build --scale worker=3
-```
-
-Open:
-
-- FastAPI: <http://localhost:8000>
-- OpenAPI docs: <http://localhost:8000/docs>
-- Streamlit: <http://localhost:8501>
-
-Change `3` in `--scale worker=3` to adjust worker count. To stop while retaining Redis data:
-
-```bash
-docker compose down
-```
-
-For a clean demonstration dataset, run `docker compose down -v` first. This is deliberately
-never done automatically.
-
-## Local development
-
-Use uv and the project-local Python 3.13 environment; source code remains compatible with
-Python 3.10+.
-
-```bash
-uv sync --all-groups
-uv run pytest -q
-uv run ruff check .
-uv run ruff format --check .
-```
-
-For an external Redis, set `REDIS_URL=redis://localhost:6379/0`, then run API, worker, and
-dashboard processes separately:
-
-```bash
-uv run uvicorn mec_scheduler.api.app:app --reload
-uv run python -m mec_scheduler.worker.main
-uv run streamlit run src/mec_scheduler/dashboard/app.py
-```
+Measurements from a local Redis or Docker Compose environment demonstrate the workflow only; they do not establish universal policy superiority. No example results are committed because this branch has not generated them in the target environment.
 
 ## Demo
 
-1. Start the stack with the main Compose command.
-2. Confirm `/ready` and `/api/v1/workers` (three online workers).
-3. Use the dashboard's **Generate demo batch**, or run `uv run python scripts/smoke_test.py`.
-4. Watch task transitions in Task Monitor, policy changes in Overview, and worker assignment.
-5. Inspect `GET /api/v1/stats`; stop using `docker compose down`.
+1. Start Compose and confirm /ready plus three online workers at /api/v1/workers.
+2. Use the dashboard Generate demo batch, or run uv run python scripts/smoke_test.py.
+3. Inspect state transitions, worker assignment, retries, and the current policy in the dashboard or through GET /api/v1/stats.
+4. Stop with docker compose down.
 
-## Scheduling policies
+## Testing
 
-| Policy | Primary order | Stable tie break |
-| --- | --- | --- |
-| FIFO | Earlier creation | Task ID |
-| Shortest Job First | Lower `estimated_duration_seconds` | Earlier creation, task ID |
-| Priority | Higher `priority` | Earlier creation, task ID |
+The repository includes unit tests, real-Redis integration tests, and an HTTP smoke test. Run all local tests with uv run pytest -q; real-Redis integration tests require TEST_REDIS_URL and are skipped when it is absent. CI also checks Ruff and the Compose configuration across supported Python versions.
 
-Changing `PUT /api/v1/scheduler/policy` takes effect at the next claim because queued records
-are ranked using the current policy rather than a stale enqueue score.
+## Current Scope and Non-goals
 
-## Built-in tasks
+Implemented: typed task submission; Redis queue and records; FIFO/SJF/Priority; atomic claim; multi-worker execution; heartbeats; timeout isolation; retries; cooperative cancellation; Streamlit observability; Docker Compose; automated tests.
 
-| Type | Input | Bounded behavior |
-| --- | --- | --- |
-| `sleep` | `seconds` (0.1-30) | Cooperative wait, returns actual elapsed time |
-| `compute` | `number_limit` or `iterations` | Deterministic bounded prime count |
-| `data_processing` | numeric `values`, or `size` and `seed` | count, mean, min, max, sum |
+Not implemented: network-aware MEC placement; device or edge/cloud topology modeling; bandwidth, transmission-latency, energy, or QoE offloading metrics; authentication; multi-tenancy; Kubernetes; HA Redis; production security; reinforcement learning; arbitrary code execution; or arbitrary model training.
 
-No file uploads, arbitrary code, scikit-learn, or PyTorch are accepted.
+## Roadmap
 
-## API and testing
+- **Phase 1.1: research-grade system benchmarking** - repeatable workloads, policy latency/throughput measurements, and failure-injection experiments.
+- **Phase 2: MEC-aware scheduling** - edge-node metadata, capacity/load, deadline-aware placement, network/execution latency, energy/QoE metrics, and dynamic workloads.
+- **Phase 3: learning-based scheduling** - controlled ML workloads, contextual or RL policies, generalization tests, safety fallbacks, and comparison with rules and optimization.
 
-See [API examples](docs/api-examples.md). Run all local tests with `uv run pytest -q`; real
-Redis integration tests require `TEST_REDIS_URL`, and are automatically skipped when absent.
+## Related Projects
 
-## Screenshots
+For manuscript-oriented QoE- and fairness-aware MEC optimization experiments, see [mec-rdho-offloading](https://github.com/Ryan-Yii/mec-rdho-offloading).
 
-The following images are captured from the running Compose stack:
+## License
 
-![Overview](docs/images/overview.png)
-
-![Task Monitor](docs/images/task-monitor.png)
-
-![Workers](docs/images/workers.png)
-
-![FastAPI docs](docs/images/api-docs.png)
-
-<details>
-<summary>Submit Task</summary>
-
-![Submit Task](docs/images/submit-task.png)
-</details>
-
-## Structure
-
-```text
-src/mec_scheduler/
-  api/          FastAPI routes and dependency wiring
-  core/         settings, logging, public exceptions
-  domain/       Pydantic records and central lifecycle transitions
-  queue/        Redis keys and transactional repository
-  scheduling/   FIFO, SJF, Priority policy strategies
-  tasks/        safe registry and built-in handlers
-  worker/       heartbeat, child-process executor, polling runner
-  dashboard/    Streamlit API client and pages
-tests/          unit and real-Redis integration suites
-scripts/        public HTTP smoke test
-```
-
-## Limits and roadmap
-
-Phase 1 has no authentication, multi-tenancy, file uploads, cross-region deployment, production
-HA Redis, Kubernetes, metrics stack, dynamic scheduling, or forced termination of running work.
-Running cancellation is cooperative. [The roadmap](docs/roadmap.md) defines Phase 2's controlled
-`ml_training` extension with scikit-learn through the existing TaskHandler/TaskRegistry interfaces.
+Released under the [MIT License](LICENSE).

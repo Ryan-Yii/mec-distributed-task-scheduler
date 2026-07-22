@@ -14,7 +14,11 @@ def wait_for(predicate: Callable[[], bool], description: str, timeout: float = 4
     """Poll a condition with an explicit deadline and understandable failure."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if predicate():
+        try:
+            ready = predicate()
+        except httpx.HTTPError:
+            ready = False
+        if ready:
             return
         time.sleep(1)
     raise RuntimeError(f"Timed out waiting for {description}")
