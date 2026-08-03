@@ -6,9 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 repository uses version labels for documented compatibility intent rather than creating a
 release from this file.
 
-## Unreleased
+## [Unreleased]
 
-## 0.3.0 - 2026-08-03
+## [0.3.0] - 2026-08-03
 
 ### Added
 
@@ -52,4 +52,6 @@ release from this file.
 - Task types are explicitly registered and payloads are validated; the API does not execute
   arbitrary submitted code.
 
+[Unreleased]: https://github.com/Ryan-Yii/mec-distributed-task-scheduler/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Ryan-Yii/mec-distributed-task-scheduler/compare/v0.1.0...v0.3.0
 [0.1.0]: https://github.com/Ryan-Yii/mec-distributed-task-scheduler/tree/v0.1.0

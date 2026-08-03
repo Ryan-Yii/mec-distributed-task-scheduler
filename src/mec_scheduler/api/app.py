@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from mec_scheduler import __version__
 from mec_scheduler.api.routes import health, scheduler, stats, tasks, workers
 from mec_scheduler.core.exceptions import SchedulerError
 from mec_scheduler.core.logging import configure_logging
@@ -21,7 +22,7 @@ def _error_response(
 def create_app() -> FastAPI:
     """Create a documented versioned API without storing business state in globals."""
     configure_logging("api")
-    app = FastAPI(title="MEC Distributed Task Scheduler", version="0.1.0")
+    app = FastAPI(title="MEC Distributed Task Scheduler", version=__version__)
     app.include_router(health.router)
     app.include_router(tasks.router, prefix="/api/v1")
     app.include_router(workers.router, prefix="/api/v1")

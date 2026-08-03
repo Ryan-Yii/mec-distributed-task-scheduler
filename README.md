@@ -16,9 +16,9 @@ production service.
 
 The project is in its **foundation** stage.
 
-The v0.3.0 research-foundation release is prepared for review. It does not create a Git tag or
-GitHub Release. A historical v0.1.0 tag exists; v0.3.0 is the first prepared version that includes
-the extension, experiment-instrumentation, and recovery contracts described here.
+The v0.3.0 research-foundation release freezes the general-purpose Scheduler feature set. A
+historical v0.1.0 release exists; v0.3.0 is the first release that includes the extension,
+experiment-instrumentation, and recovery contracts described here.
 
 | Area | Current implementation |
 | --- | --- |

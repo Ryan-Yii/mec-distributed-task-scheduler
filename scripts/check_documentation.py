@@ -37,6 +37,12 @@ VERSIONED_FILES = {
     ROOT / "README.zh-CN.md",
     ROOT / "docs" / "release-notes" / "v0.3.0.md",
 }
+VERSION_DECLARATIONS = {
+    ROOT / "pyproject.toml": 'version = "0.3.0"',
+    ROOT / "uv.lock": 'name = "mec-distributed-task-scheduler"\nversion = "0.3.0"',
+    ROOT / "CITATION.cff": 'version: "0.3.0"',
+    ROOT / "src" / "mec_scheduler" / "__init__.py": '__version__ = "0.3.0"',
+}
 
 
 def local_targets(document: Path) -> list[Path]:
@@ -67,6 +73,11 @@ def main() -> int:
         if RELEASE_VERSION not in document.read_text(encoding="utf-8"):
             errors.append(
                 f"{document.relative_to(ROOT)}: missing prepared version {RELEASE_VERSION}"
+            )
+    for document, declaration in VERSION_DECLARATIONS.items():
+        if declaration not in document.read_text(encoding="utf-8"):
+            errors.append(
+                f"{document.relative_to(ROOT)}: missing version declaration {declaration!r}"
             )
     if errors:
         print("Documentation check failed:", *errors, sep="\n", file=sys.stderr)

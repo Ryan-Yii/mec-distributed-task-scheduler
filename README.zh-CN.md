@@ -14,8 +14,8 @@ MEC 分布式任务调度器是可供下游研究系统复用的 Redis-backed �
 
 项目当前处于 **foundation** 阶段。
 
-v0.3.0 research-foundation release 已准备好供审查；本次不创建 Git tag 或 GitHub Release。
-仓库已有历史 `v0.1.0` tag；v0.3.0 是首个包含本文所述扩展、实验数据链路与恢复契约的待发布版本。
+v0.3.0 research-foundation release 冻结了通用 Scheduler 功能集。仓库已有历史 `v0.1.0`
+release；v0.3.0 是首个包含本文所述扩展、实验数据链路与恢复契约的正式版本。
 
 | 领域 | 当前实现 |
 | --- | --- |

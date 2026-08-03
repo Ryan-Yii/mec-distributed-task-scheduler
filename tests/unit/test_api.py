@@ -4,6 +4,7 @@ import fakeredis
 import httpx
 import pytest
 
+from mec_scheduler import __version__
 from mec_scheduler.api.app import create_app
 from mec_scheduler.api.dependencies import get_repository, get_settings
 from mec_scheduler.core.config import Settings
@@ -26,6 +27,11 @@ async def client_for(app):
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client
+
+
+def test_api_metadata_matches_package_version(app) -> None:
+    assert __version__ == "0.3.0"
+    assert app.version == __version__
 
 
 @pytest.mark.asyncio
