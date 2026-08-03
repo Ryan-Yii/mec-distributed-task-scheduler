@@ -37,6 +37,23 @@ services:
       REDIS_URL: redis://redis:6379/0
       WORKER_HEARTBEAT_INTERVAL_SECONDS: 1
       WORKER_OFFLINE_AFTER_SECONDS: 10
+      TASK_LEASE_SECONDS: 30
+      TASK_LEASE_RENEW_INTERVAL_SECONDS: 10
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  recovery:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    command: ["python", "-m", "mec_scheduler.recovery.main"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      TASK_LEASE_SECONDS: 30
+      RECOVERY_SCAN_INTERVAL_SECONDS: 2
+      RECOVERY_BATCH_SIZE: 100
     depends_on:
       redis:
         condition: service_healthy

@@ -30,6 +30,8 @@ class EventType(str, Enum):
     TASK_FAILED = "task_failed"
     TASK_RETRIED = "task_retried"
     TASK_CANCELLED = "task_cancelled"
+    LEASE_RENEWED = "lease_renewed"
+    LEASE_EXPIRED = "lease_expired"
     WORKER_REGISTERED = "worker_registered"
     WORKER_HEARTBEAT = "worker_heartbeat"
     WORKER_OFFLINE = "worker_offline"

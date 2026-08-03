@@ -6,7 +6,12 @@ from pydantic import ValidationError
 from mec_scheduler.api.dependencies import RepositoryDependency, SettingsDependency
 from mec_scheduler.domain.enums import TaskStatus
 from mec_scheduler.domain.models import TaskRecord
-from mec_scheduler.domain.schemas import TaskBatchCreateRequest, TaskCreateRequest, TaskListResponse
+from mec_scheduler.domain.schemas import (
+    TaskBatchCreateRequest,
+    TaskCreateRequest,
+    TaskListResponse,
+    TaskView,
+)
 from mec_scheduler.tasks.builtin import builtin_registry
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
@@ -47,21 +52,44 @@ def _validated_record(request: TaskCreateRequest, settings: SettingsDependency) 
     )
 
 
-@router.post("", response_model=TaskRecord, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=TaskView, status_code=status.HTTP_201_CREATED)
 def create_task(
     request: TaskCreateRequest, repository: RepositoryDependency, settings: SettingsDependency
 ) -> TaskRecord:
     """Validate a predefined task and enqueue it under the active policy."""
-    return repository.enqueue(_validated_record(request, settings), repository.get_policy())
+    task = _validated_record(request, settings)
+    policy = repository.get_policy()
+    if request.idempotency_key is None:
+        return repository.enqueue(task, policy)
+    return repository.enqueue_idempotent(
+        task,
+        policy,
+        request.idempotency_key,
+        retention_seconds=settings.idempotency_retention_seconds,
+    )
 
 
-@router.post("/batch", response_model=list[TaskRecord], status_code=status.HTTP_201_CREATED)
+@router.post("/batch", response_model=list[TaskView], status_code=status.HTTP_201_CREATED)
 def create_task_batch(
     request: TaskBatchCreateRequest, repository: RepositoryDependency, settings: SettingsDependency
 ) -> list[TaskRecord]:
     """Submit a bounded batch; each item uses the same validation as a single task."""
     policy = repository.get_policy()
-    return [repository.enqueue(_validated_record(task, settings), policy) for task in request.tasks]
+    records = []
+    for request_task in request.tasks:
+        task = _validated_record(request_task, settings)
+        if request_task.idempotency_key is None:
+            records.append(repository.enqueue(task, policy))
+        else:
+            records.append(
+                repository.enqueue_idempotent(
+                    task,
+                    policy,
+                    request_task.idempotency_key,
+                    retention_seconds=settings.idempotency_retention_seconds,
+                )
+            )
+    return records
 
 
 @router.get("", response_model=TaskListResponse)
@@ -84,13 +112,13 @@ def list_tasks(
     return TaskListResponse(tasks=tasks, total=total, limit=limit, offset=offset)
 
 
-@router.get("/{task_id}", response_model=TaskRecord)
+@router.get("/{task_id}", response_model=TaskView)
 def get_task(task_id: str, repository: RepositoryDependency) -> TaskRecord:
     """Fetch one task lifecycle record."""
     return repository.get_task(task_id)
 
 
-@router.post("/{task_id}/cancel", response_model=TaskRecord)
+@router.post("/{task_id}/cancel", response_model=TaskView)
 def cancel_task(task_id: str, repository: RepositoryDependency) -> TaskRecord:
     """Cancel queued work immediately or request cooperation from running work."""
     return repository.request_cancel(task_id)

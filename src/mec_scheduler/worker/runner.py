@@ -4,6 +4,7 @@ import logging
 import time
 from uuid import uuid4
 
+from mec_scheduler.core.exceptions import StaleExecutionError
 from mec_scheduler.domain.enums import TaskStatus, WorkerState
 from mec_scheduler.domain.models import WorkerCapability
 from mec_scheduler.queue.repository import TaskRepository
@@ -24,12 +25,14 @@ class WorkerRunner:
         registry: TaskRegistry,
         heartbeat_interval_seconds: float,
         capability: WorkerCapability | None = None,
+        lease_renew_interval_seconds: float = 10,
     ) -> None:
         self.worker_id = worker_id or f"worker-{uuid4().hex[:8]}"
         self.repository = repository
         self.registry = registry
         self.heartbeat = HeartbeatService(repository, self.worker_id, capability)
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
+        self.lease_renew_interval_seconds = lease_renew_interval_seconds
 
     def run_once(self, force_failure: str | None = None) -> bool:
         """Claim and process at most one task; return whether work was claimed."""
@@ -53,6 +56,9 @@ class WorkerRunner:
                     task,
                     task.timeout_seconds,
                     cancel_requested=lambda: self.repository.get_task(task.id).cancel_requested,
+                    renew_lease=lambda: self.repository.renew_lease(task),
+                    lease_renew_interval_seconds=self.lease_renew_interval_seconds,
+                    lease_grace_seconds=self.repository.task_lease_seconds,
                 )
                 outcome_kind, outcome_result, outcome_error = (
                     outcome.kind,
@@ -65,24 +71,43 @@ class WorkerRunner:
                 outcome_error = f"unsupported task type: {task.task_type}"
 
         # Reload after execution so a concurrent API cancellation request is honored.
-        latest_task = self.repository.get_task(task.id)
-        if latest_task.cancel_requested:
-            self.repository.finish_task(task, TaskStatus.CANCELLED)
-        elif outcome_kind is ExecutionOutcome.SUCCESS:
-            self.repository.finish_task(task, TaskStatus.SUCCESS, result=outcome_result)
-            self.repository.record_worker_outcome(self.worker_id, succeeded=True)
-        else:
-            code = "TASK_TIMEOUT" if outcome_kind is ExecutionOutcome.TIMEOUT else "EXECUTION_ERROR"
-            if task.retry_count < task.max_retries:
-                self.repository.retry_task(task, code, outcome_error or "execution failed")
-            else:
-                self.repository.finish_task(
-                    task,
-                    TaskStatus.FAILED,
-                    error_code=code,
-                    error_message=outcome_error or "execution failed",
+        try:
+            latest_task = self.repository.get_task(task.id)
+            if outcome_kind is ExecutionOutcome.LEASE_LOST:
+                logger.warning(
+                    "worker_id=%s task_id=%s stopped after losing lease: %s",
+                    self.worker_id,
+                    task.id,
+                    outcome_error,
                 )
-                self.repository.record_worker_outcome(self.worker_id, succeeded=False)
+            elif latest_task.cancel_requested:
+                self.repository.finish_task(task, TaskStatus.CANCELLED)
+            elif outcome_kind is ExecutionOutcome.SUCCESS:
+                self.repository.finish_task(task, TaskStatus.SUCCESS, result=outcome_result)
+                self.repository.record_worker_outcome(self.worker_id, succeeded=True)
+            else:
+                code = (
+                    "TASK_TIMEOUT"
+                    if outcome_kind is ExecutionOutcome.TIMEOUT
+                    else "EXECUTION_ERROR"
+                )
+                if task.retry_count < task.max_retries:
+                    self.repository.retry_task(task, code, outcome_error or "execution failed")
+                else:
+                    self.repository.finish_task(
+                        task,
+                        TaskStatus.FAILED,
+                        error_code=code,
+                        error_message=outcome_error or "execution failed",
+                    )
+                    self.repository.record_worker_outcome(self.worker_id, succeeded=False)
+        except StaleExecutionError:
+            logger.warning(
+                "worker_id=%s task_id=%s terminal update rejected by fencing",
+                self.worker_id,
+                task.id,
+                exc_info=True,
+            )
         self.heartbeat.update(WorkerState.IDLE)
         return True
 

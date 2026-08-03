@@ -49,7 +49,7 @@ def test_task_event_order_and_fields() -> None:
     event = sink.list_events()[2]
     assert event.task_id == queued.id
     assert event.worker_id == "worker-a"
-    assert event.attempt == 0
+    assert event.attempt == 1
     assert event.policy == "fifo"
     assert event.run_id == "run-1"
     assert queued.payload not in [item.metadata for item in sink.list_events()]
@@ -92,6 +92,36 @@ def test_redis_sink_exports_ordered_jsonl(tmp_path: Path) -> None:
         EventType.TASK_QUEUED,
     ]
     assert len({record.event_id for record in records}) == 2
+
+
+def test_task_export_omits_private_execution_token(tmp_path: Path) -> None:
+    repository = TaskRepository(
+        fakeredis.FakeRedis(decode_responses=True), prefix="private-token-export"
+    )
+    repository.enqueue(make_task(), SchedulingPolicyName.FIFO)
+    running = repository.claim_next("worker-a", SchedulingPolicyName.FIFO)
+    assert running is not None and running.execution_token is not None
+    destination = tmp_path / "tasks.jsonl"
+
+    repository.export_tasks_jsonl(destination)
+
+    assert "execution_token" not in destination.read_text(encoding="utf-8")
+
+
+def test_task_export_omits_private_idempotency_index_metadata(tmp_path: Path) -> None:
+    repository = TaskRepository(
+        fakeredis.FakeRedis(decode_responses=True), prefix="private-idempotency-export"
+    )
+    repository.enqueue_idempotent(
+        make_task(), SchedulingPolicyName.FIFO, "export-idempotency", retention_seconds=60
+    )
+    destination = tmp_path / "tasks.jsonl"
+
+    repository.export_tasks_jsonl(destination)
+
+    exported = destination.read_text(encoding="utf-8")
+    assert "idempotency_key_digest" not in exported
+    assert "idempotency_retention_seconds" not in exported
 
 
 def test_event_failure_keeps_core_state_and_is_logged(caplog) -> None:

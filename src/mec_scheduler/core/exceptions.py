@@ -27,3 +27,15 @@ class ValidationDomainError(SchedulerError):
     """A valid HTTP shape failed domain validation."""
 
     code = "VALIDATION_ERROR"
+
+
+class StaleExecutionError(SchedulerError):
+    """A worker token no longer owns the running task."""
+
+    code = "STALE_EXECUTION"
+
+
+class IdempotencyConflictError(SchedulerError):
+    """An idempotency key was already bound to a different logical request."""
+
+    code = "IDEMPOTENCY_CONFLICT"

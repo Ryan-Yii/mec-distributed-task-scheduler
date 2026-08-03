@@ -37,3 +37,10 @@ class RedisKeys:
 
     def event(self, event_id: str) -> str:
         return f"{self.prefix}:event:{event_id}"
+
+    @property
+    def leases(self) -> str:
+        return f"{self.prefix}:leases"
+
+    def idempotency(self, key_digest: str) -> str:
+        return f"{self.prefix}:idempotency:{key_digest}"

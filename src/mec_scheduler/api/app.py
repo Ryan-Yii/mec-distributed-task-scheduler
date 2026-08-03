@@ -30,7 +30,11 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(SchedulerError)
     async def scheduler_error_handler(_: Request, error: SchedulerError) -> JSONResponse:
-        status_code = 404 if error.code == "TASK_NOT_FOUND" else 503
+        status_code = {
+            "TASK_NOT_FOUND": 404,
+            "IDEMPOTENCY_CONFLICT": 409,
+            "STALE_EXECUTION": 409,
+        }.get(error.code, 503)
         return _error_response(status_code, error.code, str(error), error.details)
 
     @app.exception_handler(RequestValidationError)
