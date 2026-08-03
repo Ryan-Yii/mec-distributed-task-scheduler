@@ -1,8 +1,11 @@
-# Policy Benchmarking
+# Diagnostic Policy Measurement
 
 ## Purpose
 
-scripts/benchmark_policies.py is a small, reproducible systems benchmark for the scheduler existing FIFO, Shortest Job First (SJF), and Priority policies. It is designed to validate the measurement workflow, not to make a general policy-performance claim.
+`scripts/benchmark_policies.py` is a small diagnostic measurement utility for the scheduler's
+existing FIFO, Shortest Job First (SJF), and Priority policies. It validates a measurement
+workflow only; it is not a completed benchmark study and does not make a general
+policy-performance claim.
 
 ## Fair Comparison
 
@@ -45,4 +48,8 @@ The percentile implementation uses linear interpolation over sorted values. The 
 
 ## Interpretation Limits
 
-Results depend on the local host, Redis process, worker count, Python process start overhead, selected workload, and one run timing. They do not measure network-aware MEC placement, resource contention, external side effects, fault recovery, or ML workload execution. A benchmark output is therefore evidence that the workflow ran under its recorded environment, not evidence of universal policy superiority.
+Results depend on the local host, Redis process, worker count, Python process start overhead,
+selected workload, and one run timing. They do not measure network-aware MEC placement,
+resource contention, external side effects, fault recovery, or ML workload execution. An output
+is therefore evidence that this utility ran under its recorded environment, not evidence of
+universal policy superiority or a formal benchmark conclusion.

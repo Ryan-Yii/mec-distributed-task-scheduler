@@ -1,0 +1,35 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
+repository uses version labels for documented compatibility intent rather than creating a
+release from this file.
+
+## [Unreleased]
+
+### Changed
+
+- Repositioned the repository documentation as a reusable research-systems scheduling
+  foundation and clarified downstream LLM research boundaries.
+
+## [0.1.0]
+
+### Added
+
+- FastAPI task submission, lookup, cancellation, scheduler-policy, worker, health, and stats
+  endpoints.
+- Redis-backed task records, queue membership, worker records, and configured policy state.
+- FIFO, Shortest Job First, and Priority task ordering with stable tie-breaks.
+- Atomic queue claiming, registered safe demo tasks, isolated execution timeouts, retries,
+  cooperative cancellation, and worker heartbeats.
+- Streamlit dashboard, Docker Compose deployment, unit tests, Redis integration tests, and an
+  HTTP smoke-test script.
+
+### Security
+
+- Task types are explicitly registered and payloads are validated; the API does not execute
+  arbitrary submitted code.
+
+[Unreleased]: https://github.com/Ryan-Yii/mec-distributed-task-scheduler/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Ryan-Yii/mec-distributed-task-scheduler/tree/v0.1.0

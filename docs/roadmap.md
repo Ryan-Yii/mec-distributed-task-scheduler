@@ -1,32 +1,28 @@
 # Roadmap
 
-## Current Phase 1
+## v0.1.x: Stable Foundation
 
-The current system covers typed task submission, Redis records and queueing, FIFO/SJF/Priority scheduling, atomic claiming, registered safe tasks, multi-worker execution, heartbeats, retries, timeout isolation, cooperative cancellation, API/dashboard visibility, Docker Compose, and tests.
+Maintain the existing distributed-scheduling foundation: FastAPI, Redis-backed task and queue
+records, workers, task lifecycle transitions, FIFO/SJF/Priority policies, tests, and Docker
+Compose. This phase makes no formal policy-performance claim.
 
-It is a research-oriented distributed-systems implementation, not a production HA or multi-region platform. It does not yet model MEC network topology, placement, bandwidth, transmission energy, QoE, or arbitrary ML training workloads.
+## v0.2.x: Planned Experiment and Extension Interfaces
 
-## Phase 1.1: Research-Grade System Benchmarking
+- Explicit TaskHandler, SchedulingPolicy, WorkerCapability, EventSink, and WorkloadTrace
+  extension boundaries.
+- Structured experiment events and exportable records.
+- Deterministic workload replay and reproducible run manifests.
 
-- Repeatable workload generation and isolated policy benchmarking.
-- Queue-wait, turnaround, throughput, completion, retry, timeout, and worker-distribution metrics.
-- Documented local-environment interpretation limits.
-- Failure-injection experiments and recovery behavior after the current lifecycle foundation is stable.
+## v0.3.x: Planned Recovery Hardening
 
-## Phase 2: MEC-Aware Scheduling
+- Lease recovery for tasks left `RUNNING` after worker loss.
+- Idempotent submission.
+- Explicit fault-recovery behavior and validation.
 
-- Edge-node registry, capacity, and load metadata.
-- Task deadlines and placement policies.
-- Network and execution-latency models.
-- Energy and QoE metrics.
-- Dynamic workloads and explicit comparison conditions.
+## Downstream Research
 
-## Phase 3: Learning-Based Scheduling
+Separate research repositories may reuse this foundation for LLM inference benchmarking and
+load-aware scheduling. Those repositories own inference engines, model/GPU runtimes, dynamic
+request loads, TTFT, TPOT, throughput, and domain-specific scheduling policies.
 
-- Controlled ML workload handlers.
-- Contextual or reinforcement-learning policy experiments.
-- Generalization and robustness tests.
-- Safety fallbacks.
-- Comparisons with rule-based and optimization policies.
-
-Phase 2 and Phase 3 are directions, not current functionality.
+The roadmap is directional only; it does not promise dates or claim that planned work exists.

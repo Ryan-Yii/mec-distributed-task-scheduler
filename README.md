@@ -3,37 +3,60 @@
 [![CI](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/actions/workflows/ci.yml/badge.svg)](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/Ryan-Yii/mec-distributed-task-scheduler?label=release)](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/releases/tag/v0.1.0)
 
 [中文文档](README.zh-CN.md)
 
-MEC Distributed Task Scheduler is a research-oriented reference implementation for studying reliable distributed task execution and policy-controlled scheduling. Phase 1 focuses on transparent system mechanics and reproducible behavior rather than production deployment.
+MEC Distributed Task Scheduler is a reusable Redis-backed distributed task-scheduling
+foundation for downstream research systems, including future LLM inference benchmarking
+and load-aware scheduling projects. It provides transparent task execution and
+policy-control mechanics; it is not a standalone MEC scheduling-paper track or a
+production service.
 
-## System Snapshot
+## Current Status
 
-| Area | Implementation |
+The project is in its **foundation** stage.
+
+| Area | Current implementation |
 | --- | --- |
 | Control plane | FastAPI |
 | State and queue | Redis |
-| Execution | Scalable workers |
-| Policies | FIFO, Shortest Job First, Priority |
-| Reliability | Atomic claim, retries, timeout, heartbeats |
-| Observability | Streamlit dashboard |
+| Execution | Scalable workers with registered safe tasks |
+| Policies | FIFO, Shortest Job First (SJF), Priority |
+| Reliability mechanisms | Atomic claim, retry, timeout, heartbeat, cooperative cancellation |
+| Visibility | Streamlit dashboard |
 | Deployment | Docker Compose |
 | Verification | pytest, real-Redis tests, smoke test, CI |
 
-The current Phase 1 system is a general distributed task-scheduling foundation. It does not yet model wireless links, mobile devices, edge/cloud placement, transmission energy, or MEC offloading decisions. It also does not yet run arbitrary model training; its architecture is a controlled foundation for later ML workload handlers and scheduling research.
+Implemented: typed task submission, Redis task and queue records, the three basic
+policies, atomic claiming, multiple workers, heartbeats, timeout isolation, retries,
+cooperative cancellation, dashboard visibility, Docker Compose, and automated tests.
 
-## Reliability Properties
+Not implemented: formal policy-performance conclusions, lease recovery, exactly-once
+execution, idempotent submission, high-availability Redis, authentication, multi-tenancy,
+Kubernetes, production security, GPU workers, LLM inference engines, model execution,
+token metrics, TTFT, TPOT, or load-aware LLM policies. `main` reports no conclusion that
+one policy is faster, fairer, or otherwise better than another.
 
-- **Atomic claim:** Redis WATCH/MULTI makes a queued record unavailable to competing successful claimers before it becomes RUNNING.
-- **Lifecycle rules:** one state machine permits PENDING -> QUEUED -> RUNNING -> SUCCESS, FAILED, or CANCELLED, with a retry path from RUNNING back to QUEUED.
-- **Stable policies:** FIFO, SJF, and Priority use documented creation-time and task-ID tie-breaks.
-- **Worker liveness:** workers register and refresh heartbeats; online/offline display is derived from heartbeat age.
-- **Execution boundary:** registered tasks run in a child process with a real timeout. Running cancellation is cooperative and depends on handlers checking the cancellation signal.
-- **Single source of truth:** Phase 1 task records, queue membership, policy, and worker state live in Redis.
+Future benchmarking must use reproducible workloads, repeated experiments, raw data, and
+documented interpretation limits. The existing diagnostic benchmark utilities are not a
+completed research evaluation or a general performance claim.
 
-This is not end-to-end exactly-once execution. A process failure after a claim can leave a record RUNNING; no automatic lease recovery is currently implemented. Handlers with external side effects need their own idempotency design. Redis persistence loss removes Phase 1 state. These boundaries are intentional research-system limitations, not production guarantees.
+## Reliability Boundaries
+
+- Redis WATCH/MULTI atomically prevents two successful concurrent workers from claiming the
+  same queued record.
+- One state machine permits `PENDING -> QUEUED -> RUNNING -> SUCCESS`, `FAILED`, or
+  `CANCELLED`, with retry from `RUNNING` to `QUEUED`.
+- FIFO, SJF, and Priority have documented stable creation-time and task-ID tie-breaks.
+- Workers register and refresh heartbeats; online/offline status is derived from heartbeat age.
+- Registered tasks run in a child process with a real timeout. Running cancellation is
+  cooperative and depends on handlers checking the cancellation signal.
+- Redis is the single Phase 1 source of truth for task, queue, policy, and worker state.
+
+This is not end-to-end exactly-once execution. A worker crash after claim can leave a task
+`RUNNING`; automatic lease recovery is not implemented. External side effects require a
+handler's own idempotency design. Redis persistence loss removes scheduler state. These are
+intentional research-foundation limits, not production guarantees.
 
 ## Quick Start
 
@@ -53,7 +76,8 @@ These are the default Docker Compose ports. To retain Redis data when stopping:
 docker compose down
 ~~~
 
-The project never removes volumes automatically. Only use docker compose down -v when you explicitly want to discard the named demonstration volume.
+The project never removes volumes automatically. Only use `docker compose down -v` when you
+explicitly want to discard the named demonstration volume.
 
 For local development:
 
@@ -77,52 +101,37 @@ flowchart TD
   API --> Streamlit
 ~~~
 
-See [architecture documentation](docs/architecture.md) for keys, legal task transitions, atomic-claim behavior, and failure modes.
+See [architecture documentation](docs/architecture.md) for keys, legal task transitions,
+atomic-claim behavior, and failure modes.
 
-## Planned Phase 1.1 Benchmarking
+## Relationship to Downstream Research
 
-Phase 1 currently provides the scheduling and execution foundation. A future
-Phase 1.1 milestone will add research-grade policy benchmarking, including:
+`mec-distributed-task-scheduler` supplies reusable queueing, worker registration and
+heartbeats, task lifecycle handling, and basic policy-control interfaces. Downstream
+research repositories can build controlled workloads and domain-specific experiments on
+these mechanics without treating this repository as evidence for their results.
 
-- deterministic and repeatable workloads;
-- repeated multi-seed runs;
-- FIFO, Shortest Job First, and Priority comparisons;
-- multiple task distributions and worker counts;
-- queue-wait, turnaround, throughput, fairness, retry, and timeout metrics;
-- failure-injection and recovery experiments;
-- raw-record validation and documented interpretation limits.
+- [mec-rdho-offloading](https://github.com/Ryan-Yii/mec-rdho-offloading) is a separate,
+  manuscript-oriented MEC optimization experiment project.
+- A future LLM research repository may reuse this foundation for request queues, workers,
+  lifecycle records, and policy invocation. It must own model inference, GPU workers,
+  dynamic request loads, TTFT, TPOT, throughput, and load-aware policies. No unpublished
+  repository link is asserted here.
 
-No policy-performance results are currently reported on `main`.
-
-## Demo
-
-1. Start Compose and confirm the following FastAPI base-URL paths:
-   - `GET http://localhost:8000/ready`
-   - `GET http://localhost:8000/api/v1/workers`
-   - `GET http://localhost:8000/api/v1/stats`
-2. Use the dashboard Generate demo batch, or run uv run python scripts/smoke_test.py.
-3. Inspect state transitions, worker assignment, retries, and the current policy in the dashboard or through the listed FastAPI endpoints.
-4. Stop with docker compose down.
-
-## Testing
-
-The repository includes unit tests, real-Redis integration tests, and an HTTP smoke test. Run all local tests with uv run pytest -q; real-Redis integration tests require TEST_REDIS_URL and are skipped when it is absent. CI also checks Ruff and the Compose configuration across supported Python versions.
-
-## Current Scope and Non-goals
-
-Implemented: typed task submission; Redis queue and records; FIFO/SJF/Priority; atomic claim; multi-worker execution; heartbeats; timeout isolation; retries; cooperative cancellation; Streamlit observability; Docker Compose; automated tests.
-
-Not implemented: network-aware MEC placement; device or edge/cloud topology modeling; bandwidth, transmission-latency, energy, or QoE offloading metrics; authentication; multi-tenancy; Kubernetes; HA Redis; production security; reinforcement learning; arbitrary code execution; or arbitrary model training.
+See [LLM integration guidance](docs/llm-integration.md) and the planned
+[extension-point boundaries](docs/extension-points.md).
 
 ## Roadmap
 
-- **Phase 1.1: research-grade system benchmarking** - repeatable workloads, policy latency/throughput measurements, and failure-injection experiments.
-- **Phase 2: MEC-aware scheduling** - edge-node metadata, capacity/load, deadline-aware placement, network/execution latency, energy/QoE metrics, and dynamic workloads.
-- **Phase 3: learning-based scheduling** - controlled ML workloads, contextual or RL policies, generalization tests, safety fallbacks, and comparison with rules and optimization.
+- **v0.1.x:** stable distributed-scheduling foundation: API, Redis, workers, task lifecycle,
+  basic policies, tests, and Docker Compose.
+- **v0.2.x:** planned extension interfaces, structured experiment events, and deterministic
+  workload replay.
+- **v0.3.x:** planned lease recovery, idempotent submission, and fault-recovery hardening.
+- **Downstream research:** LLM inference benchmarking and load-aware scheduling in separate
+  research repositories.
 
-## Related Projects
-
-For manuscript-oriented QoE- and fairness-aware MEC optimization experiments, see [mec-rdho-offloading](https://github.com/Ryan-Yii/mec-rdho-offloading).
+No release date is implied. See [the detailed roadmap](docs/roadmap.md).
 
 ## License
 
