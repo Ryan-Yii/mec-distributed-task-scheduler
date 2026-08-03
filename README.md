@@ -22,7 +22,7 @@ The project is in its **foundation** stage.
 | State and queue | Redis |
 | Execution | Scalable workers with registered safe tasks |
 | Policies | FIFO, Shortest Job First (SJF), Priority |
-| Reliability mechanisms | Atomic claim, retry, timeout, heartbeat, cooperative cancellation |
+| Reliability mechanisms | Atomic claim, execution leases, fenced recovery, retry, timeout, heartbeat, cooperative cancellation, optional idempotent submission |
 | Visibility | Streamlit dashboard |
 | Deployment | Docker Compose |
 | Verification | pytest, real-Redis tests, smoke test, CI |
@@ -31,13 +31,14 @@ Implemented: typed task submission, Redis task and queue records, the three basi
 policies, atomic claiming, multiple workers, heartbeats, timeout isolation, retries,
 cooperative cancellation, structured handler/policy contracts, bounded worker capabilities,
 structured lifecycle events with JSONL export, deterministic workload replay, run manifests,
-data validation, dashboard visibility, Docker Compose, and automated tests.
+data validation, renewable execution leases, fenced expired-task recovery, optional idempotent
+submission, dashboard visibility, Docker Compose, and automated tests.
 
-Not implemented: formal policy-performance conclusions, lease recovery, exactly-once
-execution, idempotent submission, high-availability Redis, authentication, multi-tenancy,
-Kubernetes, production security, GPU workers, LLM inference engines, model execution,
-token metrics, TTFT, TPOT, or load-aware LLM policies. `main` reports no conclusion that
-one policy is faster, fairer, or otherwise better than another.
+Not implemented: formal policy-performance conclusions, end-to-end exactly-once execution,
+high-availability Redis, authentication, multi-tenancy, Kubernetes, production security, GPU
+workers, LLM inference engines, model execution, token metrics, TTFT, TPOT, or load-aware LLM
+policies. `main` reports no conclusion that one policy is faster, fairer, or otherwise better
+than another.
 
 Future benchmarking must use reproducible workloads, repeated experiments, raw data, and
 documented interpretation limits. The existing diagnostic benchmark utilities are not a
@@ -46,19 +47,27 @@ completed research evaluation or a general performance claim.
 ## Reliability Boundaries
 
 - Redis WATCH/MULTI atomically prevents two successful concurrent workers from claiming the
-  same queued record.
+  same queued record, binds a fresh execution token, and records a bounded execution lease.
 - One state machine permits `PENDING -> QUEUED -> RUNNING -> SUCCESS`, `FAILED`, or
   `CANCELLED`, with retry from `RUNNING` to `QUEUED`.
 - FIFO, SJF, and Priority have documented stable creation-time and task-ID tie-breaks.
 - Workers register and refresh heartbeats; online/offline status is derived from heartbeat age.
-- Registered tasks run in a child process with a real timeout. Running cancellation is
-  cooperative and depends on handlers checking the cancellation signal.
-- Redis is the single Phase 1 source of truth for task, queue, policy, and worker state.
+- Registered tasks run in a child process with a real timeout. The worker renews its lease while
+  it runs. Running cancellation remains cooperative and depends on handlers checking the
+  cancellation signal.
+- The separate recovery service requeues an expired leased task when retries remain, or records
+  `FAILED` with `lease_expired`; a cancellation already requested at recovery time wins.
+- Optional idempotency keys deduplicate the same normalized request within a bounded retention
+  period. The same key with a different request is rejected.
+- Redis is the source of truth for task, queue, lease, idempotency-index, policy, and worker state.
 
-This is not end-to-end exactly-once execution. A worker crash after claim can leave a task
-`RUNNING`; automatic lease recovery is not implemented. External side effects require a
-handler's own idempotency design. Redis persistence loss removes scheduler state. These are
-intentional research-foundation limits, not production guarantees.
+This is not end-to-end exactly-once execution. After an execution lease expires, the handler can
+run again; external side effects therefore require the handler's own idempotency design. Fencing
+prevents a stale worker from overwriting scheduler state, but cannot undo an external effect it
+already performed. Redis persistence loss removes scheduler state, leases, and idempotency
+indexes. Legacy `RUNNING` records without a lease are deliberately not guessed as expired and
+require explicit operator action. These are intentional research-foundation limits, not
+production guarantees.
 
 ## Quick Start
 
@@ -80,6 +89,11 @@ docker compose down
 
 The project never removes volumes automatically. Only use `docker compose down -v` when you
 explicitly want to discard the named demonstration volume.
+
+Compose also starts one `recovery` service. It performs bounded scans for expired execution
+leases; workers do not each scan all task records. See [configuration](docs/configuration.md) and
+[failure recovery](docs/failure-recovery.md) before changing lease durations or running custom
+handlers with external side effects.
 
 For local development:
 
@@ -131,7 +145,8 @@ validation contracts.
   basic policies, tests, and Docker Compose.
 - **v0.2.x:** maintain and extend the implemented handler, policy, capability, event, trace,
   manifest, and validation interfaces without adding domain-specific runtimes.
-- **v0.3.x:** planned lease recovery, idempotent submission, and fault-recovery hardening.
+- **v0.3.x:** maintain execution leases, fencing, recovery, and idempotent submission; add only
+  compatibility-preserving fault-recovery hardening.
 - **Downstream research:** LLM inference benchmarking and load-aware scheduling in separate
   research repositories.
 

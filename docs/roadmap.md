@@ -13,11 +13,13 @@ Compose. This phase makes no formal policy-performance claim.
 - Keep structured experiment events, exportable records, validation, and run manifests stable.
 - Add only generic capabilities that remain independent from downstream runtimes.
 
-## v0.3.x: Planned Recovery Hardening
+## v0.3.x: Recovery Compatibility and Hardening
 
-- Lease recovery for tasks left `RUNNING` after worker loss.
-- Idempotent submission.
-- Explicit fault-recovery behavior and validation.
+- Maintain the implemented execution-lease, fencing, recovery, and optional idempotent-submission
+  contracts.
+- Harden fault handling only when changes preserve the documented task and API compatibility
+  boundaries.
+- Continue validating recovery behavior without making production or exactly-once claims.
 
 ## Downstream Research
 

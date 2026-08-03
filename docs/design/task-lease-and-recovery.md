@@ -104,11 +104,12 @@ same token represented by the observed record, and remains expired.
 
 The atomic outcome is:
 
-- if `cancel_requested`, write `CANCELLED` and remove ownership/lease;
+- if `cancel_requested`, write `CANCELLED`, clear the active token/lease, and retain the last
+  worker ID as lifecycle history;
 - if another attempt is allowed, append `lease_expired`, increment `retry_count`, clear ownership
   and lease fields, write `QUEUED`, add exactly one queue member, and remove the lease member;
-- otherwise write `FAILED` with stable error code `lease_expired`, clear ownership/lease, and
-  remove the lease member.
+- otherwise write `FAILED` with stable error code `lease_expired`, clear the active token/lease,
+  retain the last worker ID as lifecycle history, and remove the lease member.
 
 Recovery does not increment `attempt`. Concurrent reapers watch the same task and lease member;
 only one transaction succeeds. Repeated scans see a non-running task or no lease member and are

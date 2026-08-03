@@ -47,6 +47,17 @@ rejects non-JSON values, sensitive key names, and values over 4096 JSON bytes. C
 committed before event delivery; a delivery failure is logged explicitly and does not roll back
 or corrupt that state.
 
+Task records add `attempt`, `claimed_at`, `lease_expires_at`, and `last_renewed_at`. The private
+`execution_token` is excluded from JSONL export and public API responses. Recovery adds
+`lease_renewed` and `lease_expired` event types. An expired retry records `lease_expired`, then
+`task_retried` and `task_queued`; an exhausted or cancelled recovery records `lease_expired` then
+the corresponding single terminal event. Append order, rather than equal timestamps, defines
+event order.
+
+Idempotency indexes are operational Redis records and are not exported as experiment data. A
+replayed trace still creates distinct submissions unless its submitter explicitly supplies
+idempotency keys; replay ordering and digest semantics are unchanged by lease recovery.
+
 The default Redis event keys have no automatic TTL. Long-running users must define retention for
 their namespace after export. JSONL export writes a complete temporary file and atomically replaces
 the destination so concurrent exporters do not expose interleaved partial lines.
