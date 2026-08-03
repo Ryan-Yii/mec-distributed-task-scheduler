@@ -8,6 +8,13 @@ release from this file.
 
 ## [Unreleased]
 
+### Added
+
+- Structured task-handler and scheduling-policy registries with compatibility for the existing
+  safe demo handlers and FIFO/SJF/Priority configuration.
+- Bounded worker capability metadata, Redis-backed lifecycle events, JSONL exports,
+  deterministic workload replay, run manifests, and experiment-data validation.
+
 ### Changed
 
 - Repositioned the repository documentation as a reusable research-systems scheduling

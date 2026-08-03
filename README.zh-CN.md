@@ -26,7 +26,9 @@ MEC 分布式任务调度器是可供下游研究系统复用的 Redis-backed �
 | 验证 | pytest、真实 Redis 测试、smoke test、CI |
 
 已实现：类型化任务提交、Redis 任务和队列记录、三种基础策略、原子领取、多 Worker、
-心跳、超时隔离、重试、协作式取消、dashboard 可视化、Docker Compose 和自动化测试。
+心跳、超时隔离、重试、协作式取消、结构化 Handler/策略契约、有限 Worker capability、
+结构化生命周期事件与 JSONL 导出、确定性 workload replay、run manifest、数据验证、
+dashboard 可视化、Docker Compose 和自动化测试。
 
 未实现：正式策略性能结论、lease recovery、exactly-once execution、幂等提交、HA Redis、
 认证、multi-tenancy、Kubernetes、生产安全、GPU Worker、LLM 推理引擎、模型执行、Token 指标、
@@ -107,14 +109,16 @@ flowchart TD
   它必须自行负责模型推理、GPU Worker、动态请求负载、TTFT、TPOT、吞吐量和负载感知策略。
   此处不添加任何尚未公开仓库的链接。
 
-参阅 [LLM 集成指南](docs/llm-integration.md) 和规划中的
-[扩展点边界](docs/extension-points.md)。
+参阅 [LLM 集成指南](docs/llm-integration.md) 和已经实现的
+[扩展点边界](docs/extension-points.md)。[实验数据 schema](docs/experiment-schema.md)
+记录 trace、manifest、事件、导出和验证契约。
 
 ## 路线图
 
 - **v0.1.x：**稳定的分布式调度基础，包括 API、Redis、Worker、任务生命周期、基础策略、
   测试和 Docker Compose。
-- **v0.2.x：**规划中的扩展接口、结构化实验事件和确定性 workload replay。
+- **v0.2.x：**维护和扩展已经实现的 Handler、策略、capability、事件、trace、manifest
+  与验证接口，不加入领域专用运行时。
 - **v0.3.x：**规划中的 lease recovery、幂等提交和故障恢复增强。
 - **下游研究：**在独立研究仓库中进行 LLM inference benchmarking 和 load-aware scheduling。
 

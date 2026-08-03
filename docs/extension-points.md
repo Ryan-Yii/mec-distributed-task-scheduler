@@ -1,17 +1,18 @@
-# Planned Extension Points
+# Extension Points
 
-This document describes compatibility boundaries for future extension work. The stable public
-extension interfaces below are **not implemented by v0.1.0**. Existing internal task and policy
-classes support the current safe demo workload and three policies; they should not be treated as
-the promised external plugin API.
+This document describes the implemented extension contracts and their compatibility boundaries.
+The core keeps a whitelist for handlers and built-in policies; registering a downstream handler or
+policy is an explicit process-local action, not an API request for arbitrary code. These contracts
+do not make this repository a production plugin marketplace.
 
 ## TaskHandler
 
 **Responsibility:** execute one whitelisted, structured task type after scheduler validation.
 
-**Input and output:** a future handler should receive a structured task record, a typed payload,
-and a cancellation signal; it should return a structured, JSON-serializable execution result or
-raise a mapped execution error.
+**Input and output:** `TaskHandler.handle` receives a structured `TaskRecord` and cooperative
+cancellation signal and returns a bounded, JSON-serializable `HandlerResult`. The built-in demo
+handlers retain their legacy direct `execute(payload, cancel_event)` method for compatibility;
+the worker execution boundary uses `handle`.
 
 **Boundary:** the handler owns domain work and cooperative cancellation points. It must not
 receive API-submitted Python source, execute arbitrary user code, directly mutate Redis task
@@ -21,8 +22,9 @@ state, choose another task, or decide retry policy.
 
 **Responsibility:** select or order eligible queued task records deterministically.
 
-**Input and output:** a future policy should consume structured queued records and return a
-selection or ordering based only on documented inputs and stable tie-break rules.
+**Input and output:** `SchedulingPolicy` consumes structured queued records and returns a
+selection ordering based only on documented inputs and stable tie-break rules. The registry ships
+only FIFO, SJF, and Priority.
 
 **Boundary:** it must not write Redis state, claim a task, start execution, update workers, or
 embed GPU/model-specific runtime logic. The core scheduler retains atomic claim and lifecycle
@@ -32,9 +34,10 @@ transitions.
 
 **Responsibility:** describe safe, serializable worker capacity and eligibility metadata.
 
-**Input and output:** future registration and heartbeat messages may carry bounded fields such
-as worker type, capacity, active task count, queue depth, and tags; the core should expose a
-validated worker view.
+**Input and output:** `WorkerCapability` carries bounded `worker_type`, `capacity`,
+`active_tasks`, `queue_depth`, and scalar `tags` fields. Registration and heartbeat persistence
+use these fields, while the existing `last_heartbeat_at` field remains the canonical serialized
+timestamp for compatibility with v0.1.0 worker JSON.
 
 **Boundary:** capabilities do not run a model, query a device directly, reveal environment
 secrets, or turn the foundation into a GPU-runtime abstraction. Downstream systems own
@@ -45,9 +48,10 @@ domain-specific hardware collection.
 **Responsibility:** receive bounded, structured task and worker lifecycle events for development
 and experiment records.
 
-**Input and output:** a future sink should accept events with an ID, type, timestamp, task and
-worker references when applicable, attempt, policy, run ID, and JSON-safe metadata; it may
-export JSONL.
+**Input and output:** `EventSink` accepts `EventRecord` values with an ID, type, timestamp, task
+and worker references when applicable, attempt, policy, run ID, and bounded JSON-safe metadata.
+The default repository sink is Redis-backed; `MemoryEventSink` supports development tests, and
+both support ordered JSONL export through the repository.
 
 **Boundary:** an event sink is not a distributed tracing product and must not silently corrupt
 or replace core task state. It should not copy full task inputs by default or collect sensitive
@@ -58,9 +62,10 @@ environment variables.
 **Responsibility:** define and replay a deterministic, validated arrival sequence for an
 experiment.
 
-**Input and output:** a future trace loader should accept schema-validated JSONL records with a
-unique request ID, non-negative arrival offset, bounded size/priority/timeout fields, and a
-safe payload reference; replay should emit submissions and a run manifest.
+**Input and output:** `WorkloadTrace` validates JSONL records with a unique request ID,
+non-negative bounded arrival offset, size/priority/timeout fields, and a JSON-safe payload.
+`TraceReplay` replays by offset with an optional speed multiplier and injected clock/sleeper, and
+writes a `RunManifest` containing revision, policy, trace digest, configuration, and version.
 
 **Boundary:** trace replay is not a policy comparison by itself. It does not establish
 performance superiority, generate real model traffic, or replace downstream workload and metric
