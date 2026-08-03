@@ -7,6 +7,7 @@ import pytest
 from mec_scheduler.api.app import create_app
 from mec_scheduler.api.dependencies import get_repository, get_settings
 from mec_scheduler.core.config import Settings
+from mec_scheduler.domain.models import WorkerCapability
 from mec_scheduler.queue.repository import TaskRepository
 
 
@@ -84,3 +85,36 @@ async def test_batch_policy_workers_stats_and_not_found(app) -> None:
         stats = (await client.get("/api/v1/stats")).json()
         assert stats["total_tasks"] == 2
         assert stats["scheduling_policy"] == "priority"
+
+
+@pytest.mark.asyncio
+async def test_worker_api_serializes_capability_defaults_and_metadata(app) -> None:
+    repository = app.dependency_overrides[get_repository]()
+    repository.register_worker(
+        "worker-capability",
+        WorkerCapability(worker_type="edge", capacity=2, tags={"zone": "east"}),
+    )
+
+    async with client_for(app) as client:
+        worker = (await client.get("/api/v1/workers")).json()[0]
+
+    assert worker["worker_type"] == "edge"
+    assert worker["capacity"] == 2
+    assert worker["active_tasks"] == 0
+    assert worker["queue_depth"] == 0
+    assert worker["tags"] == {"zone": "east"}
+
+
+def test_openapi_reflects_worker_and_experiment_fields(app) -> None:
+    schemas = app.openapi()["components"]["schemas"]
+
+    worker_fields = schemas["WorkerView"]["properties"]
+    task_fields = schemas["TaskRecord"]["properties"]
+    assert {
+        "worker_type",
+        "capacity",
+        "active_tasks",
+        "queue_depth",
+        "tags",
+    } <= worker_fields.keys()
+    assert {"run_id", "estimated_size"} <= task_fields.keys()

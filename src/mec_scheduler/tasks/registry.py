@@ -13,6 +13,12 @@ class TaskRegistry:
 
     def register(self, handler: TaskHandler) -> None:
         """Register a unique safe handler."""
+        if not handler.task_type or len(handler.task_type) > 64:
+            raise ValueError("task handler name must be 1-64 characters")
+        if not callable(getattr(handler, "handle", None)) and not callable(
+            getattr(handler, "execute", None)
+        ):
+            raise TypeError("task handler must implement handle or legacy execute")
         if handler.task_type in self._handlers:
             raise ValueError(f"task handler already registered: {handler.task_type}")
         self._handlers[handler.task_type] = handler

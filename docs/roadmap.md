@@ -6,12 +6,12 @@ Maintain the existing distributed-scheduling foundation: FastAPI, Redis-backed t
 records, workers, task lifecycle transitions, FIFO/SJF/Priority policies, tests, and Docker
 Compose. This phase makes no formal policy-performance claim.
 
-## v0.2.x: Planned Experiment and Extension Interfaces
+## v0.2.x: Experiment and Extension Interfaces
 
-- Explicit TaskHandler, SchedulingPolicy, WorkerCapability, EventSink, and WorkloadTrace
-  extension boundaries.
-- Structured experiment events and exportable records.
-- Deterministic workload replay and reproducible run manifests.
+- Maintain the implemented TaskHandler, SchedulingPolicy, WorkerCapability, EventSink, and
+  WorkloadTrace contracts.
+- Keep structured experiment events, exportable records, validation, and run manifests stable.
+- Add only generic capabilities that remain independent from downstream runtimes.
 
 ## v0.3.x: Planned Recovery Hardening
 

@@ -1,16 +1,39 @@
-"""Protocol implemented by each explicitly registered task type."""
+"""Stable contracts implemented by each explicitly registered task type."""
 
-import multiprocessing
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from mec_scheduler.core.serialization import normalize_json_object
+from mec_scheduler.domain.models import TaskRecord
 
 
+class CancellationSignal(Protocol):
+    """Minimal cooperative cancellation surface shared across process boundaries."""
+
+    def is_set(self) -> bool:
+        """Return whether cancellation has been requested."""
+
+
+class HandlerResult(BaseModel):
+    """Bounded structured output from a whitelisted task handler."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    output: dict[str, Any]
+
+    @field_validator("output")
+    @classmethod
+    def output_is_json_serializable(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return normalize_json_object(value, label="handler output", max_bytes=64 * 1024)
+
+
+@runtime_checkable
 class TaskHandler(Protocol):
-    """Typed, safe handler interface ready for future task types."""
+    """Execute a structured task without owning scheduler state transitions."""
 
     task_type: str
     payload_model: type[BaseModel]
 
-    def execute(self, payload: BaseModel, cancel_event: multiprocessing.Event) -> dict[str, Any]:
-        """Run validated work and return only JSON-compatible values."""
+    def handle(self, task: TaskRecord, cancel_signal: CancellationSignal) -> HandlerResult:
+        """Run validated work and return a bounded structured result."""

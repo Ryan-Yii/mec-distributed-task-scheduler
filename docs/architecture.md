@@ -45,6 +45,8 @@ These arrows match domain/state_machine.py. Retrying increments retry_count, sto
 | mec:worker:{id} | String JSON | Worker registration, heartbeat, current work |
 | mec:workers | Set | All worker IDs |
 | mec:settings:policy | String | fifo, shortest_job_first, or priority |
+| mec:events | List | Append order of event IDs for development/experiment export |
+| mec:event:{id} | String JSON | One bounded task or worker event |
 
 The benchmark uses the same key schema under unique benchmark:... prefixes rather than the normal mec prefix.
 
@@ -72,3 +74,15 @@ This protects against two workers successfully claiming the same queued record. 
 These explicit boundaries keep the implementation suitable as a reusable research-systems
 foundation while avoiding production-system claims. Downstream repositories own domain-specific
 workloads, runtimes, and performance conclusions.
+
+## Instrumentation Ordering
+
+The repository commits task or worker state first, then emits an event. Event delivery failures
+are logged with the affected reference and never roll back or rewrite the committed core state.
+The Redis sink preserves append order and can export JSONL; this event mechanism is intentionally
+not a distributed tracing product and does not copy complete task input by default.
+Append position, not timestamp uniqueness, defines order when multiple events share a timestamp.
+
+Event records currently have no automatic TTL or compaction. Operators of long-running or shared
+Redis instances must export and delete isolated experiment namespaces according to their own
+retention policy. The scheduler does not silently discard events.

@@ -29,7 +29,9 @@ The project is in its **foundation** stage.
 
 Implemented: typed task submission, Redis task and queue records, the three basic
 policies, atomic claiming, multiple workers, heartbeats, timeout isolation, retries,
-cooperative cancellation, dashboard visibility, Docker Compose, and automated tests.
+cooperative cancellation, structured handler/policy contracts, bounded worker capabilities,
+structured lifecycle events with JSONL export, deterministic workload replay, run manifests,
+data validation, dashboard visibility, Docker Compose, and automated tests.
 
 Not implemented: formal policy-performance conclusions, lease recovery, exactly-once
 execution, idempotent submission, high-availability Redis, authentication, multi-tenancy,
@@ -118,15 +120,17 @@ these mechanics without treating this repository as evidence for their results.
   dynamic request loads, TTFT, TPOT, throughput, and load-aware policies. No unpublished
   repository link is asserted here.
 
-See [LLM integration guidance](docs/llm-integration.md) and the planned
-[extension-point boundaries](docs/extension-points.md).
+See [LLM integration guidance](docs/llm-integration.md) and the implemented
+[extension-point boundaries](docs/extension-points.md). The
+[experiment schema](docs/experiment-schema.md) documents trace, manifest, event, export, and
+validation contracts.
 
 ## Roadmap
 
 - **v0.1.x:** stable distributed-scheduling foundation: API, Redis, workers, task lifecycle,
   basic policies, tests, and Docker Compose.
-- **v0.2.x:** planned extension interfaces, structured experiment events, and deterministic
-  workload replay.
+- **v0.2.x:** maintain and extend the implemented handler, policy, capability, event, trace,
+  manifest, and validation interfaces without adding domain-specific runtimes.
 - **v0.3.x:** planned lease recovery, idempotent submission, and fault-recovery hardening.
 - **Downstream research:** LLM inference benchmarking and load-aware scheduling in separate
   research repositories.

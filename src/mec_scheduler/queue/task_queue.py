@@ -30,3 +30,10 @@ class RedisKeys:
 
     def worker(self, worker_id: str) -> str:
         return f"{self.prefix}:worker:{worker_id}"
+
+    @property
+    def events(self) -> str:
+        return f"{self.prefix}:events"
+
+    def event(self, event_id: str) -> str:
+        return f"{self.prefix}:event:{event_id}"
