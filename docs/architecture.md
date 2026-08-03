@@ -94,9 +94,10 @@ zero and increments on each successful claim; recovery itself does not increment
 can be claimed at most `max_retries + 1` times.
 
 An optional API `idempotency_key` is hashed into the scheduler namespace. The first submission
-atomically creates the task, queue entry, and expiring fingerprint index. A request with the same
-key and normalized logical fields returns the existing task; different fields produce an explicit
-conflict. Omitting the key preserves create-a-new-task behavior.
+atomically creates the task, queue entry, and fingerprint index. That index stays reserved while
+the task is active, then receives its configured TTL atomically with a terminal transition. A
+request with the same key and normalized logical fields returns the existing task; different
+fields produce an explicit conflict. Omitting the key preserves create-a-new-task behavior.
 
 ## Failure Modes and Boundaries
 
@@ -106,6 +107,10 @@ conflict. Omitting the key preserves create-a-new-task behavior.
   before a stale execution stopped. Handlers with external effects must be idempotent.
 - A legacy `RUNNING` record without an execution token and lease is `legacy-unleased` and is not
   automatically recovered; an operator must handle it explicitly.
+- Recovery removes an orphaned or malformed lease-indexed task entry and continues with the
+  remainder of the bounded batch. It repairs an index score that disagrees with the persisted
+  unexpired lease deadline; a `RUNNING` task missing from the lease index remains deliberately
+  untouched rather than being guessed as expired.
 - A timeout terminates the scheduler child process. It cannot roll back external effects a handler may already have produced.
 - Running cancellation is cooperative; only handlers that reach a cancellation check can stop early.
 - Heartbeat expiry changes the displayed online/offline state but does not reclaim work.

@@ -3,8 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 import fakeredis
 import pytest
 
-from mec_scheduler.core.exceptions import IdempotencyConflictError
-from mec_scheduler.domain.enums import SchedulingPolicyName
+from mec_scheduler.core.exceptions import IdempotencyConflictError, RedisUnavailableError
+from mec_scheduler.domain.enums import SchedulingPolicyName, TaskStatus
 from mec_scheduler.domain.models import TaskRecord
 from mec_scheduler.queue.repository import TaskRepository, submission_fingerprint
 
@@ -46,7 +46,75 @@ def test_serial_idempotent_submission_returns_same_task() -> None:
     keys = repository.client.keys(f"{repository.keys.prefix}:idempotency:*")
     assert len(keys) == 1
     assert "request-1" not in keys[0]
-    assert repository.client.ttl(keys[0]) > 0
+    assert repository.client.ttl(keys[0]) == -1
+
+
+def test_active_idempotency_index_does_not_expire_before_terminal_state() -> None:
+    repository = TaskRepository(fakeredis.FakeRedis(decode_responses=True), prefix="active-key")
+    first = repository.enqueue_idempotent(
+        make_task(), SchedulingPolicyName.FIFO, "active-request", retention_seconds=60
+    )
+    index_key = repository.keys.idempotency(
+        __import__("hashlib").sha256(b"active-request").hexdigest()
+    )
+
+    # The active task, not a wall-clock TTL, owns the idempotency reservation.
+    assert repository.client.ttl(index_key) == -1
+    running = repository.claim_next("worker-a", SchedulingPolicyName.FIFO)
+    assert running is not None
+    assert (
+        repository.enqueue_idempotent(
+            make_task(), SchedulingPolicyName.FIFO, "active-request", retention_seconds=60
+        ).id
+        == first.id
+    )
+
+    repository.finish_task(running, TaskStatus.SUCCESS, result={"ok": True})
+    assert 0 < repository.client.ttl(index_key) <= 60
+
+
+def test_missing_task_referenced_by_idempotency_index_is_repaired() -> None:
+    repository = TaskRepository(fakeredis.FakeRedis(decode_responses=True), prefix="stale-index")
+    first = repository.enqueue_idempotent(
+        make_task(), SchedulingPolicyName.FIFO, "stale-request", retention_seconds=60
+    )
+    repository.client.delete(repository.keys.task(first.id))
+
+    repaired = repository.enqueue_idempotent(
+        make_task(), SchedulingPolicyName.FIFO, "stale-request", retention_seconds=60
+    )
+
+    assert repaired.id != first.id
+    assert repository.get_task(repaired.id).status is TaskStatus.QUEUED
+    assert repository.queue_length() == 1
+
+
+def test_malformed_task_referenced_by_idempotency_index_is_repaired() -> None:
+    repository = TaskRepository(fakeredis.FakeRedis(decode_responses=True), prefix="invalid-index")
+    first = repository.enqueue_idempotent(
+        make_task(), SchedulingPolicyName.FIFO, "invalid-request", retention_seconds=60
+    )
+    repository.client.set(repository.keys.task(first.id), "{invalid")
+
+    repaired = repository.enqueue_idempotent(
+        make_task(), SchedulingPolicyName.FIFO, "invalid-request", retention_seconds=60
+    )
+
+    assert repaired.id != first.id
+    assert repository.get_task(repaired.id).status is TaskStatus.QUEUED
+
+
+def test_idempotent_submit_preflights_redis_key_types() -> None:
+    repository = TaskRepository(fakeredis.FakeRedis(decode_responses=True), prefix="wrong-type")
+    repository.client.set(repository.keys.tasks, "not-a-set")
+
+    with pytest.raises(RedisUnavailableError, match="unexpected Redis key type"):
+        repository.enqueue_idempotent(
+            make_task(), SchedulingPolicyName.FIFO, "wrong-type-request", retention_seconds=60
+        )
+
+    assert repository.client.zcard(repository.keys.queue) == 0
+    assert repository.client.keys(f"{repository.keys.prefix}:task:*") == []
 
 
 def test_same_key_with_different_request_conflicts() -> None:

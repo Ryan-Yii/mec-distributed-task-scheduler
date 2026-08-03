@@ -56,8 +56,10 @@ Existing task, queue, worker, policy, and event keys remain unchanged. Additive 
 | `{prefix}:idempotency:{sha256(key)}` | Expiring string JSON | request fingerprint and task ID |
 
 The raw idempotency key and request payload are not stored in the idempotency index. The
-namespace prefix scopes the key. Entries receive the configured retention TTL; task records keep
-their existing retention behavior.
+namespace prefix scopes the key. An index is intentionally persistent while its task is `QUEUED`
+or `RUNNING`, so a short configured retention cannot duplicate active work. The configured
+retention TTL begins atomically only when the task becomes `SUCCESS`, `FAILED`, or `CANCELLED`;
+repeated matching requests do not refresh it. Task records keep their existing retention behavior.
 
 ## Atomic Claim
 
@@ -142,13 +144,18 @@ the supplied key under the scheduler namespace.
 The request fingerprint is SHA-256 of canonical JSON containing only logical task inputs after
 defaults and handler payload validation: task type, normalized payload, priority, estimated
 duration, timeout, and `max_retries`. It excludes generated IDs, timestamps, state, worker data,
-and the idempotency key itself.
+run IDs, scheduling policy, and the idempotency key itself. JSON object keys are sorted; list
+order remains meaningful. Non-finite JSON values are rejected. SHA-256 collision resistance is
+the explicit practical identity assumption.
 
-Submission watches the hashed idempotency key. If absent, one transaction creates the task,
-queues it, and stores the expiring fingerprint/task-ID index. Concurrent equal submissions yield
-one task. The same key and fingerprint returns the referenced current task without emitting a
-second submission event. The same key with a different fingerprint raises an explicit HTTP
-`409 Conflict`. The index stores no plaintext payload or raw idempotency key.
+Submission watches the hashed idempotency key and task/queue registry keys. If absent, one
+transaction creates the task, queues it, and stores the fingerprint/task-ID index without a TTL
+while active. Concurrent equal submissions yield one task. The same key and fingerprint returns
+the referenced current task without emitting a second submission event. The same key with a
+different fingerprint raises an explicit HTTP `409 Conflict`. The index stores no plaintext
+payload or raw idempotency key. If an index is malformed or references a missing task, submission
+atomically removes the unusable index and its stale queue/registry reference, then retries; it
+never returns a nonexistent task.
 
 ## Compatibility and Migration
 
@@ -169,5 +176,7 @@ and task retry configuration remain compatible.
 - A handler may execute more than once after lease expiry and must make external effects
   idempotent.
 - Redis persistence loss can remove tasks, leases, and idempotency indexes.
-- Idempotency lasts only for the configured retention TTL.
+- Idempotency lasts for a task's active lifetime plus the configured terminal retention TTL.
+- Redis loss or intentional index expiry allows a later request with the same key to create new
+  work.
 - Legacy unleased running tasks require explicit administrative handling.

@@ -56,6 +56,8 @@ class TaskRecord(BaseModel):
     claimed_at: datetime | None = None
     lease_expires_at: datetime | None = None
     last_renewed_at: datetime | None = None
+    idempotency_key_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    idempotency_retention_seconds: int | None = Field(default=None, ge=1, le=2_592_000)
 
     @field_validator(
         "created_at",

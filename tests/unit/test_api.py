@@ -120,6 +120,8 @@ def test_openapi_reflects_worker_and_experiment_fields(app) -> None:
     assert {"run_id", "estimated_size"} <= task_fields.keys()
     assert {"attempt", "claimed_at", "lease_expires_at", "last_renewed_at"} <= task_fields.keys()
     assert "execution_token" not in task_fields
+    assert "idempotency_key_digest" not in task_fields
+    assert "idempotency_retention_seconds" not in task_fields
 
 
 @pytest.mark.asyncio

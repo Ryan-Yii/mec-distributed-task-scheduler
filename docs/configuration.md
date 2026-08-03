@@ -18,7 +18,7 @@ local development. Copy `.env.example` when running outside Compose; do not comm
 | `TASK_LEASE_RENEW_INTERVAL_SECONDS` | `10` | Greater than 0, below the lease duration, and at most 1800 seconds |
 | `RECOVERY_SCAN_INTERVAL_SECONDS` | `2` | Greater than 0 and at most 300 seconds between recovery scans |
 | `RECOVERY_BATCH_SIZE` | `100` | 1 to 10,000 expired lease candidates per scan |
-| `IDEMPOTENCY_RETENTION_SECONDS` | `86400` | 1 to 2,592,000 seconds for the hashed submission index |
+| `IDEMPOTENCY_RETENTION_SECONDS` | `86400` | 1 to 2,592,000 seconds retained after an idempotent task reaches a terminal state |
 | `LOG_LEVEL` | `INFO` | Application logging level |
 
 `TASK_LEASE_RENEW_INTERVAL_SECONDS` must be strictly less than `TASK_LEASE_SECONDS`; invalid
@@ -65,14 +65,18 @@ Task submission accepts an optional `idempotency_key` of 1 to 128 characters mat
 SHA-256-derived Redis key. The index contains a request fingerprint and task ID, not the raw key or
 payload.
 
-Within `IDEMPOTENCY_RETENTION_SECONDS`:
+While its task is `QUEUED` or `RUNNING`, an idempotency index deliberately has no TTL: this
+prevents a short retention setting from creating a duplicate active task. When the task reaches a
+terminal state, the index receives `IDEMPOTENCY_RETENTION_SECONDS` once; matching retries do not
+refresh it. Within that active-lifetime-plus-retention window:
 
 - the same key and normalized request return the existing task;
 - the same key with different logical fields returns `409 Conflict`;
 - omitting the key always retains the existing create-a-new-task behavior.
 
-After expiry, the same key can create a new task. Redis persistence loss can remove the index
-earlier. Submission idempotency does not deduplicate handler side effects during lease recovery.
+After terminal retention expiry, the same key can create a new task. Redis persistence loss can
+remove the index earlier. Submission idempotency does not deduplicate handler side effects during
+lease recovery.
 
 ## Secrets and Experiment Records
 

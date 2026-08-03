@@ -25,6 +25,10 @@ release from this file.
   current Redis ownership before changing task state.
 - Docker Compose now runs one independent recovery service alongside API, workers, Redis, and the
   dashboard.
+- Active idempotency indexes now remain reserved until their task is terminal, then receive their
+  configured retention TTL; malformed indexes and missing referenced tasks are repaired safely.
+- Lease recovery now isolates malformed lease-indexed tasks and preflights operational Redis key
+  types before multi-key state transitions.
 - Repositioned the repository documentation as a reusable research-systems scheduling
   foundation and clarified downstream LLM research boundaries.
 

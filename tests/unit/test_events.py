@@ -108,6 +108,22 @@ def test_task_export_omits_private_execution_token(tmp_path: Path) -> None:
     assert "execution_token" not in destination.read_text(encoding="utf-8")
 
 
+def test_task_export_omits_private_idempotency_index_metadata(tmp_path: Path) -> None:
+    repository = TaskRepository(
+        fakeredis.FakeRedis(decode_responses=True), prefix="private-idempotency-export"
+    )
+    repository.enqueue_idempotent(
+        make_task(), SchedulingPolicyName.FIFO, "export-idempotency", retention_seconds=60
+    )
+    destination = tmp_path / "tasks.jsonl"
+
+    repository.export_tasks_jsonl(destination)
+
+    exported = destination.read_text(encoding="utf-8")
+    assert "idempotency_key_digest" not in exported
+    assert "idempotency_retention_seconds" not in exported
+
+
 def test_event_failure_keeps_core_state_and_is_logged(caplog) -> None:
     sink = MemoryEventSink(fail_writes=True)
     repository = TaskRepository(

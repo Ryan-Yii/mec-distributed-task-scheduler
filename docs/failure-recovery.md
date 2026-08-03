@@ -34,6 +34,12 @@ Docker Compose starts one `recovery` service by default. Each scan reads at most
 recovery with claims, renewals, completions, retries, and cancellation updates. Multiple recovery
 processes may run for availability, but only one can change a given expired execution.
 
+The scanner removes an orphaned, terminal, or malformed task entry encountered through the lease
+index and logs the repair, then continues with the rest of its bounded batch. For an unexpired
+task whose index score disagrees with its persisted deadline, it repairs the score. A `RUNNING`
+task missing from the lease index is not automatically recovered: absence is insufficient expiry
+evidence and requires explicit operator diagnosis.
+
 For an expired leased task, recovery atomically chooses one outcome:
 
 | Condition | Outcome |
@@ -93,7 +99,9 @@ experiment records, not a distributed tracing product or a transactional outbox.
 A pre-lease non-running task loads with compatible defaults. A legacy `RUNNING` task without an
 execution token is classified as `legacy-unleased`. Recovery removes any invalid lease-index
 reference but does not guess an expiry or automatically rerun the task. An operator must inspect
-its handler side effects and explicitly migrate or cancel it.
+its handler side effects and explicitly migrate or cancel it. Diagnose candidates by listing
+`RUNNING` task records with no `execution_token` or `lease_expires_at`; no background process
+rewrites these records or repeatedly emits warnings for them.
 
 ## Idempotent Submission Is Separate
 

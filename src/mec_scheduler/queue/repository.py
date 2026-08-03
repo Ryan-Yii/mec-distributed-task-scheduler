@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from pydantic import ValidationError
 from redis import Redis
 from redis.exceptions import RedisError, WatchError
 
@@ -41,6 +42,11 @@ from mec_scheduler.scheduling.service import SchedulingPolicyRegistry
 
 logger = logging.getLogger(__name__)
 IDEMPOTENCY_KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+
+
+def _redis_type_name(value: str | bytes) -> str:
+    """Normalize redis-py type replies across decode-response configurations."""
+    return value.decode() if isinstance(value, bytes) else value
 
 
 def submission_fingerprint(task: TaskRecord) -> str:
@@ -141,6 +147,37 @@ class TaskRepository:
         self._emit(EventType.TASK_SUBMITTED, task=task, metadata={"task_type": task.task_type})
         self._emit(EventType.TASK_QUEUED, task=task)
 
+    @staticmethod
+    def _assert_key_types(source: Any, expected: dict[str, set[str]], *, operation: str) -> None:
+        """Fail before MULTI when an operational Redis key has an unsafe type.
+
+        Callers watch these keys first, so a concurrent type change invalidates the
+        transaction rather than allowing a command-error transaction to partially apply.
+        """
+        for key, allowed_types in expected.items():
+            key_type = _redis_type_name(source.type(key))
+            if key_type not in allowed_types:
+                raise RedisUnavailableError(
+                    "unexpected Redis key type",
+                    {
+                        "operation": operation,
+                        "key": key,
+                        "actual_type": key_type,
+                        "expected_types": sorted(allowed_types),
+                    },
+                )
+
+    def _idempotency_index_key(self, task: TaskRecord) -> str | None:
+        if task.idempotency_key_digest is None:
+            return None
+        return self.keys.idempotency(task.idempotency_key_digest)
+
+    def _expire_idempotency_index(self, pipeline: Any, task: TaskRecord) -> None:
+        """Start bounded retention only after the associated task is terminal."""
+        index_key = self._idempotency_index_key(task)
+        if index_key is not None and task.idempotency_retention_seconds is not None:
+            pipeline.expire(index_key, task.idempotency_retention_seconds)
+
     def ping(self) -> bool:
         """Check Redis readiness without leaking Redis-specific route logic."""
         try:
@@ -174,16 +211,33 @@ class TaskRepository:
         queued = transition_task(task, TaskStatus.QUEUED).model_copy(
             update={"scheduling_policy": policy}
         )
-        try:
-            with self.client.pipeline(transaction=True) as pipeline:
+        for _ in range(8):
+            pipeline = self.client.pipeline()
+            try:
+                pipeline.watch(self.keys.task(queued.id), self.keys.tasks, self.keys.queue)
+                self._assert_key_types(
+                    pipeline,
+                    {
+                        self.keys.task(queued.id): {"none", "string"},
+                        self.keys.tasks: {"none", "set"},
+                        self.keys.queue: {"none", "zset"},
+                    },
+                    operation="enqueue",
+                )
+                pipeline.multi()
                 pipeline.set(self.keys.task(queued.id), self._serialize(queued))
                 pipeline.sadd(self.keys.tasks, queued.id)
                 pipeline.zadd(self.keys.queue, {queued.id: queued.created_at.timestamp()})
                 pipeline.execute()
-            self._emit_enqueued(queued)
-            return queued
-        except RedisError as error:
-            raise RedisUnavailableError("Unable to queue task in Redis") from error
+                self._emit_enqueued(queued)
+                return queued
+            except WatchError:
+                continue
+            except RedisError as error:
+                raise RedisUnavailableError("Unable to queue task in Redis") from error
+            finally:
+                pipeline.reset()
+        raise RedisUnavailableError("Task submission could not resolve concurrent updates")
 
     def enqueue_idempotent(
         self,
@@ -202,7 +256,11 @@ class TaskRepository:
         index_key = self.keys.idempotency(key_digest)
         fingerprint = submission_fingerprint(task)
         queued = transition_task(task, TaskStatus.QUEUED).model_copy(
-            update={"scheduling_policy": policy}
+            update={
+                "scheduling_policy": policy,
+                "idempotency_key_digest": key_digest,
+                "idempotency_retention_seconds": retention_seconds,
+            }
         )
         index_value = json.dumps(
             {"fingerprint": fingerprint, "task_id": queued.id},
@@ -212,30 +270,71 @@ class TaskRepository:
         for _ in range(16):
             pipeline = self.client.pipeline()
             try:
-                pipeline.watch(index_key)
+                pipeline.watch(
+                    index_key, self.keys.task(queued.id), self.keys.tasks, self.keys.queue
+                )
+                self._assert_key_types(
+                    pipeline,
+                    {
+                        index_key: {"none", "string"},
+                        self.keys.task(queued.id): {"none", "string"},
+                        self.keys.tasks: {"none", "set"},
+                        self.keys.queue: {"none", "zset"},
+                    },
+                    operation="idempotent submission",
+                )
                 existing_raw = pipeline.get(index_key)
                 if existing_raw is not None:
-                    existing = json.loads(existing_raw)
+                    try:
+                        existing = json.loads(existing_raw)
+                        if not isinstance(existing, dict):
+                            raise ValueError("idempotency index must be an object")
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        pipeline.multi()
+                        pipeline.delete(index_key)
+                        pipeline.execute()
+                        continue
                     if existing.get("fingerprint") != fingerprint:
                         raise IdempotencyConflictError(
                             "Idempotency key is already bound to a different request",
                             {"idempotency_key_digest": key_digest},
                         )
-                    stored = self._load_task(
-                        pipeline.get(self.keys.task(str(existing.get("task_id"))))
+                    stored_id = str(existing.get("task_id"))
+                    stored_key = self.keys.task(stored_id)
+                    pipeline.watch(stored_key)
+                    self._assert_key_types(
+                        pipeline,
+                        {stored_key: {"none", "string"}},
+                        operation="idempotent submission",
                     )
+                    try:
+                        stored = self._load_task(pipeline.get(stored_key))
+                    except ValidationError:
+                        stored = None
                     if stored is None:
-                        raise RedisUnavailableError(
-                            "Idempotency index references a missing task",
-                            {"idempotency_key_digest": key_digest},
-                        )
+                        pipeline.multi()
+                        pipeline.delete(index_key)
+                        pipeline.srem(self.keys.tasks, stored_id)
+                        pipeline.zrem(self.keys.queue, stored_id)
+                        pipeline.execute()
+                        continue
+                    if stored.status in {
+                        TaskStatus.SUCCESS,
+                        TaskStatus.FAILED,
+                        TaskStatus.CANCELLED,
+                    }:
+                        pipeline.multi()
+                        self._expire_idempotency_index(pipeline, stored)
+                        pipeline.execute()
                     pipeline.unwatch()
                     return stored
                 pipeline.multi()
                 pipeline.set(self.keys.task(queued.id), self._serialize(queued))
                 pipeline.sadd(self.keys.tasks, queued.id)
                 pipeline.zadd(self.keys.queue, {queued.id: queued.created_at.timestamp()})
-                pipeline.set(index_key, index_value, ex=retention_seconds)
+                # Active tasks retain their index until they become terminal; otherwise a
+                # long-running task could be duplicated when a short TTL elapsed.
+                pipeline.set(index_key, index_value)
                 pipeline.execute()
                 self._emit_enqueued(queued)
                 return queued
@@ -302,12 +401,25 @@ class TaskRepository:
             pipeline = self.client.pipeline()
             try:
                 pipeline.watch(self.keys.queue)
+                self._assert_key_types(
+                    pipeline,
+                    {self.keys.queue: {"none", "zset"}},
+                    operation="claim",
+                )
                 queued_ids = pipeline.zrange(self.keys.queue, 0, -1)
                 if not queued_ids:
                     pipeline.unwatch()
                     return None
                 task_keys = [self.keys.task(task_id) for task_id in queued_ids]
-                pipeline.watch(*task_keys)
+                pipeline.watch(*task_keys, self.keys.leases)
+                self._assert_key_types(
+                    pipeline,
+                    {
+                        **{task_key: {"none", "string"} for task_key in task_keys},
+                        self.keys.leases: {"none", "zset"},
+                    },
+                    operation="claim",
+                )
                 values = pipeline.mget(task_keys)
                 candidates = [
                     task
@@ -390,6 +502,11 @@ class TaskRepository:
             pipeline = self.client.pipeline()
             try:
                 pipeline.watch(task_key, self.keys.leases)
+                self._assert_key_types(
+                    pipeline,
+                    {task_key: {"none", "string"}, self.keys.leases: {"none", "zset"}},
+                    operation="lease renewal",
+                )
                 current = self._load_task(pipeline.get(task_key))
                 if current is None:
                     raise StaleExecutionError("Task no longer exists", {"task_id": task.id})
@@ -422,6 +539,11 @@ class TaskRepository:
             pipeline = self.client.pipeline()
             try:
                 pipeline.watch(task_key, self.keys.queue)
+                self._assert_key_types(
+                    pipeline,
+                    {task_key: {"none", "string"}, self.keys.queue: {"none", "zset"}},
+                    operation="cancellation",
+                )
                 task = self._load_task(pipeline.get(task_key))
                 if task is None:
                     raise NotFoundError(f"Task {task_id} was not found", {"task_id": task_id})
@@ -429,9 +551,18 @@ class TaskRepository:
                     cancelled = transition_task(
                         task, TaskStatus.CANCELLED, at=self._server_now(pipeline)
                     )
+                    index_key = self._idempotency_index_key(cancelled)
+                    if index_key is not None:
+                        pipeline.watch(index_key)
+                        self._assert_key_types(
+                            pipeline,
+                            {index_key: {"none", "string"}},
+                            operation="cancellation",
+                        )
                     pipeline.multi()
                     pipeline.zrem(self.keys.queue, task_id)
                     pipeline.set(self.keys.task(task_id), self._serialize(cancelled))
+                    self._expire_idempotency_index(pipeline, cancelled)
                     pipeline.execute()
                     self._emit(EventType.TASK_CANCELLED, task=cancelled)
                     return cancelled
@@ -458,11 +589,25 @@ class TaskRepository:
             pipeline = self.client.pipeline()
             try:
                 pipeline.watch(task_key, self.keys.leases, self.keys.queue)
+                self._assert_key_types(
+                    pipeline,
+                    {
+                        task_key: {"none", "string"},
+                        self.keys.leases: {"none", "zset"},
+                        self.keys.queue: {"none", "zset"},
+                    },
+                    operation="retry",
+                )
                 current = self._load_task(pipeline.get(task_key))
                 if current is None:
                     raise StaleExecutionError("Task no longer exists", {"task_id": task.id})
                 now = self._server_now(pipeline)
                 self._assert_execution_owner(current, task, now, allow_legacy=True)
+                if current.attempt >= current.max_retries + 1:
+                    raise StaleExecutionError(
+                        "No retry executions remain",
+                        {"task_id": current.id, "reason": "retry_exhausted"},
+                    )
                 error = ErrorRecord(code=code, message=message, occurred_at=now)
                 retry = transition_task(current, TaskStatus.QUEUED, at=now).model_copy(
                     update={
@@ -508,6 +653,11 @@ class TaskRepository:
             pipeline = self.client.pipeline()
             try:
                 pipeline.watch(task_key, self.keys.leases)
+                self._assert_key_types(
+                    pipeline,
+                    {task_key: {"none", "string"}, self.keys.leases: {"none", "zset"}},
+                    operation="task completion",
+                )
                 current = self._load_task(pipeline.get(task_key))
                 if current is None:
                     raise StaleExecutionError("Task no longer exists", {"task_id": task.id})
@@ -519,9 +669,18 @@ class TaskRepository:
                     finished = finished.model_copy(
                         update={"error": error, "errors": [*current.errors, error]}
                     )
+                index_key = self._idempotency_index_key(finished)
+                if index_key is not None:
+                    pipeline.watch(index_key)
+                    self._assert_key_types(
+                        pipeline,
+                        {index_key: {"none", "string"}},
+                        operation="task completion",
+                    )
                 pipeline.multi()
                 pipeline.set(task_key, self._serialize(finished))
                 pipeline.zrem(self.keys.leases, task.id)
+                self._expire_idempotency_index(pipeline, finished)
                 pipeline.execute()
                 saved = finished
                 break
@@ -548,8 +707,28 @@ class TaskRepository:
             pipeline = self.client.pipeline()
             try:
                 pipeline.watch(task_key, self.keys.leases, self.keys.queue)
+                self._assert_key_types(
+                    pipeline,
+                    {
+                        task_key: {"none", "string"},
+                        self.keys.leases: {"none", "zset"},
+                        self.keys.queue: {"none", "zset"},
+                    },
+                    operation="lease recovery",
+                )
                 lease_score = pipeline.zscore(self.keys.leases, task_id)
-                current = self._load_task(pipeline.get(task_key))
+                raw_task = pipeline.get(task_key)
+                try:
+                    current = self._load_task(raw_task)
+                except ValidationError:
+                    pipeline.multi()
+                    pipeline.zrem(self.keys.leases, task_id)
+                    pipeline.execute()
+                    logger.error(
+                        "removed lease index for invalid lease-indexed task task_id=%s",
+                        task_id,
+                    )
+                    return None
                 if lease_score is None:
                     pipeline.unwatch()
                     return None
@@ -564,9 +743,20 @@ class TaskRepository:
                     pipeline.execute()
                     return None
                 now = self._server_now(pipeline)
+                persisted_score = current.lease_expires_at.timestamp()
                 if current.lease_expires_at > now or float(lease_score) > now.timestamp():
-                    pipeline.unwatch()
+                    if float(lease_score) != persisted_score:
+                        pipeline.multi()
+                        pipeline.zadd(self.keys.leases, {task_id: persisted_score})
+                        pipeline.execute()
+                    else:
+                        pipeline.unwatch()
                     return None
+                if float(lease_score) != persisted_score:
+                    logger.warning(
+                        "repairing mismatched expired lease score task_id=%s",
+                        task_id,
+                    )
 
                 error = ErrorRecord(
                     code="lease_expired",
@@ -600,6 +790,15 @@ class TaskRepository:
                     )
                     outcome_event = EventType.TASK_FAILED
 
+                index_key = self._idempotency_index_key(recovered)
+                if recovered.status is not TaskStatus.QUEUED and index_key is not None:
+                    pipeline.watch(index_key)
+                    self._assert_key_types(
+                        pipeline,
+                        {index_key: {"none", "string"}},
+                        operation="lease recovery",
+                    )
+
                 pipeline.multi()
                 pipeline.set(task_key, self._serialize(recovered))
                 pipeline.zrem(self.keys.leases, task_id)
@@ -607,6 +806,7 @@ class TaskRepository:
                     pipeline.zadd(self.keys.queue, {task_id: recovered.queued_at.timestamp()})
                 else:
                     pipeline.zrem(self.keys.queue, task_id)
+                    self._expire_idempotency_index(pipeline, recovered)
                 pipeline.execute()
                 self._emit(
                     EventType.LEASE_EXPIRED,
@@ -642,8 +842,13 @@ class TaskRepository:
             )
             recovered = []
             for task_id in task_ids:
-                if task := self._recover_expired_task(task_id):
-                    recovered.append(task)
+                try:
+                    if task := self._recover_expired_task(task_id):
+                        recovered.append(task)
+                except RedisUnavailableError:
+                    # One malformed record or locally inconsistent key must not starve later
+                    # expired leases in this bounded scan. A Redis-wide outage is retried next pass.
+                    logger.exception("unable to recover one expired lease task_id=%s", task_id)
             return recovered
         except RedisError as error:
             raise RedisUnavailableError("Unable to recover expired task leases") from error
@@ -655,6 +860,11 @@ class TaskRepository:
             pipeline = self.client.pipeline()
             try:
                 pipeline.watch(task_key)
+                self._assert_key_types(
+                    pipeline,
+                    {task_key: {"none", "string"}},
+                    operation="record task start",
+                )
                 current = self._load_task(pipeline.get(task_key))
                 if current is None:
                     raise StaleExecutionError("Task no longer exists", {"task_id": task.id})
@@ -790,7 +1000,16 @@ class TaskRepository:
         destination.parent.mkdir(parents=True, exist_ok=True)
         with destination.open("w", encoding="utf-8") as output:
             for task in sorted(tasks, key=lambda item: item.id):
-                output.write(task.model_dump_json(exclude={"execution_token"}) + "\n")
+                output.write(
+                    task.model_dump_json(
+                        exclude={
+                            "execution_token",
+                            "idempotency_key_digest",
+                            "idempotency_retention_seconds",
+                        }
+                    )
+                    + "\n"
+                )
 
     def stats(self, offline_after_seconds: float) -> StatsResponse:
         """Calculate finite aggregate metrics from task and worker records."""

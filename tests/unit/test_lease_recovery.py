@@ -118,6 +118,30 @@ def test_expired_task_requeues_then_exhausts_without_double_increment() -> None:
     assert repository.client.zscore(repository.keys.leases, second.id) is None
 
 
+@pytest.mark.parametrize(
+    ("max_retries", "expected_attempts"),
+    [(0, [1]), (1, [1, 2]), (2, [1, 2, 3])],
+)
+def test_recovery_attempt_limit_matches_max_retries(
+    max_retries: int, expected_attempts: list[int]
+) -> None:
+    repository, _ = make_repository(prefix=f"attempt-limit-{max_retries}", max_retries=max_retries)
+    reaper = TaskLeaseReaper(repository, batch_size=10)
+
+    observed = []
+    for expected_attempt in expected_attempts:
+        running = repository.claim_next("worker", SchedulingPolicyName.FIFO)
+        assert running is not None
+        assert running.attempt == expected_attempt
+        observed.append(running.attempt)
+        expire(repository, running)
+        assert reaper.run_once() == 1
+
+    assert observed == expected_attempts
+    assert repository.get_task(running.id).status is TaskStatus.FAILED
+    assert repository.queue_length() == 0
+
+
 @pytest.mark.parametrize("reaper_count", [2, 3])
 def test_concurrent_reapers_recover_once(reaper_count: int) -> None:
     repository, _ = make_repository(prefix=f"reapers-{reaper_count}")
@@ -333,3 +357,29 @@ def test_event_failure_does_not_rollback_recovery(caplog) -> None:
     assert TaskLeaseReaper(repository, batch_size=10).run_once() == 1
     assert repository.get_task(running.id).status is TaskStatus.QUEUED
     assert "event delivery failed after core state commit" in caplog.text
+
+
+def test_corrupt_expired_task_does_not_block_later_recovery(caplog) -> None:
+    repository, _ = make_repository(prefix="corrupt-lease")
+    first = repository.claim_next("worker-a", SchedulingPolicyName.FIFO)
+    assert first is not None
+    second_task = repository.enqueue(
+        TaskRecord(
+            id="corrupt-lease-second",
+            task_type="sleep",
+            payload={"seconds": 0.1},
+            max_retries=1,
+            run_id="run-lease",
+        ),
+        SchedulingPolicyName.FIFO,
+    )
+    second = repository.claim_next("worker-b", SchedulingPolicyName.FIFO)
+    assert second is not None and second.id == second_task.id
+    expire(repository, first)
+    expire(repository, second)
+    repository.client.set(repository.keys.task(first.id), "{not valid json")
+
+    assert TaskLeaseReaper(repository, batch_size=10).run_once() == 1
+    assert repository.get_task(second.id).status is TaskStatus.QUEUED
+    assert repository.client.zscore(repository.keys.leases, first.id) is None
+    assert "invalid lease-indexed task" in caplog.text
