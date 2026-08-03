@@ -24,7 +24,8 @@ state, choose another task, or decide retry policy.
 
 **Input and output:** `SchedulingPolicy` consumes structured queued records and returns a
 selection ordering based only on documented inputs and stable tie-break rules. The registry ships
-only FIFO, SJF, and Priority.
+only FIFO, SJF, and Priority. Registry validation rejects non-queued inputs, duplicate IDs,
+invented records, omitted records, and candidate mutation before a selection reaches Redis.
 
 **Boundary:** it must not write Redis state, claim a task, start execution, update workers, or
 embed GPU/model-specific runtime logic. The core scheduler retains atomic claim and lifecycle
@@ -66,6 +67,7 @@ experiment.
 non-negative bounded arrival offset, size/priority/timeout fields, and a JSON-safe payload.
 `TraceReplay` replays by offset with an optional speed multiplier and injected clock/sleeper, and
 writes a `RunManifest` containing revision, policy, trace digest, configuration, and version.
+Sleeper or submission failures stop replay immediately and do not write a success manifest.
 
 **Boundary:** trace replay is not a policy comparison by itself. It does not establish
 performance superiority, generate real model traffic, or replace downstream workload and metric

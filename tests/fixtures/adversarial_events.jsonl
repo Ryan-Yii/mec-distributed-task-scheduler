@@ -1,0 +1,8 @@
+{"event_id":"event-1","event_type":"task_submitted","timestamp":"2026-01-01T00:00:00Z","task_id":"task-a","run_id":"run-a"}
+{"event_id":"event-2","event_type":"task_queued","timestamp":"2026-01-01T00:00:01Z","task_id":"task-a","run_id":"run-a"}
+{"event_id":"event-3","event_type":"task_claimed","timestamp":"2026-01-01T00:00:02Z","task_id":"task-a","worker_id":"worker-a","run_id":"run-a"}
+{"event_id":"event-4","event_type":"task_started","timestamp":"2026-01-01T00:00:03Z","task_id":"task-a","worker_id":"worker-a","run_id":"run-a"}
+{"event_id":"event-5","event_type":"task_completed","timestamp":"2026-01-01T00:00:04Z","task_id":"task-a","worker_id":"worker-a","run_id":"run-a"}
+{"event_id":"event-6","event_type":"task_failed","timestamp":"2026-01-01T00:00:05Z","task_id":"task-a","worker_id":"worker-a","run_id":"run-b"}
+{"event_id":"event-7","event_type":"task_queued","timestamp":"2026-01-01T00:00:06Z","task_id":"task-a","run_id":"run-a"}
+{"event_id":"event-8","event_type":"task_cancelled","timestamp":"2026-01-01T00:00:07Z","task_id":"missing-task","run_id":"run-b"}

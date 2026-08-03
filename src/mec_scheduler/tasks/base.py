@@ -1,10 +1,10 @@
 """Stable contracts implemented by each explicitly registered task type."""
 
-import json
 from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from mec_scheduler.core.serialization import normalize_json_object
 from mec_scheduler.domain.models import TaskRecord
 
 
@@ -25,13 +25,7 @@ class HandlerResult(BaseModel):
     @field_validator("output")
     @classmethod
     def output_is_json_serializable(cls, value: dict[str, Any]) -> dict[str, Any]:
-        try:
-            encoded = json.dumps(value, sort_keys=True, separators=(",", ":"))
-        except (TypeError, ValueError) as error:
-            raise ValueError("handler output must be JSON serializable") from error
-        if len(encoded.encode()) > 64 * 1024:
-            raise ValueError("handler output must be at most 65536 JSON bytes")
-        return value
+        return normalize_json_object(value, label="handler output", max_bytes=64 * 1024)
 
 
 @runtime_checkable

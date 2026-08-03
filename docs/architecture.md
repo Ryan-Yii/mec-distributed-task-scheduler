@@ -81,3 +81,8 @@ The repository commits task or worker state first, then emits an event. Event de
 are logged with the affected reference and never roll back or rewrite the committed core state.
 The Redis sink preserves append order and can export JSONL; this event mechanism is intentionally
 not a distributed tracing product and does not copy complete task input by default.
+Append position, not timestamp uniqueness, defines order when multiple events share a timestamp.
+
+Event records currently have no automatic TTL or compaction. Operators of long-running or shared
+Redis instances must export and delete isolated experiment namespaces according to their own
+retention policy. The scheduler does not silently discard events.

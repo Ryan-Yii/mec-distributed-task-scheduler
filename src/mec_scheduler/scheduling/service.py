@@ -1,6 +1,7 @@
 """Explicit whitelist for runtime-switchable scheduling policy instances."""
 
-from mec_scheduler.domain.enums import SchedulingPolicyName
+from mec_scheduler.domain.enums import SchedulingPolicyName, TaskStatus
+from mec_scheduler.domain.models import TaskRecord
 from mec_scheduler.scheduling.base import SchedulingPolicy
 from mec_scheduler.scheduling.fifo import FifoPolicy
 from mec_scheduler.scheduling.priority import PriorityPolicy
@@ -9,6 +10,10 @@ from mec_scheduler.scheduling.shortest_job_first import ShortestJobFirstPolicy
 
 class UnknownSchedulingPolicyError(ValueError):
     """Raised instead of silently degrading an unknown scheduling policy."""
+
+
+class InvalidPolicySelectionError(ValueError):
+    """Raised when a policy changes or invents the scheduler's eligible candidates."""
 
 
 class SchedulingPolicyRegistry:
@@ -30,6 +35,23 @@ class SchedulingPolicyRegistry:
             return self._policies[key]
         except KeyError as error:
             raise UnknownSchedulingPolicyError(f"unknown scheduling policy: {key}") from error
+
+    def order_candidates(
+        self, name: SchedulingPolicyName | str, tasks: list[TaskRecord]
+    ) -> list[TaskRecord]:
+        """Run one policy against queued copies and validate the complete returned ordering."""
+        if any(task.status is not TaskStatus.QUEUED for task in tasks):
+            raise InvalidPolicySelectionError("policies may only receive queued candidates")
+        candidates = {task.id: task for task in tasks}
+        if len(candidates) != len(tasks):
+            raise InvalidPolicySelectionError("policy candidates must have unique task IDs")
+        safe_inputs = [task.model_copy(deep=True) for task in tasks]
+        ordered = list(self.get(name).order(safe_inputs))
+        if len(ordered) != len(tasks) or {task.id for task in ordered} != set(candidates):
+            raise InvalidPolicySelectionError("policy must return the same candidate records")
+        if any(task != candidates[task.id] for task in ordered):
+            raise InvalidPolicySelectionError("policy must not modify candidate records")
+        return [candidates[task.id] for task in ordered]
 
     @property
     def names(self) -> tuple[str, ...]:

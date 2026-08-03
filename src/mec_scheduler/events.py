@@ -3,9 +3,11 @@
 Events describe state changes after they commit. They are not a distributed tracing product.
 """
 
-import json
+import os
+import tempfile
+import threading
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
@@ -13,10 +15,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mec_scheduler.core.serialization import normalize_json_object
 from mec_scheduler.domain.models import utc_now
 
 MAX_METADATA_BYTES = 4096
-SENSITIVE_KEY_PARTS = ("authorization", "cookie", "password", "secret", "token")
 
 
 class EventType(str, Enum):
@@ -31,19 +33,6 @@ class EventType(str, Enum):
     WORKER_REGISTERED = "worker_registered"
     WORKER_HEARTBEAT = "worker_heartbeat"
     WORKER_OFFLINE = "worker_offline"
-
-
-def _contains_sensitive_key(value: Any) -> bool:
-    if isinstance(value, dict):
-        for key, nested in value.items():
-            lowered = str(key).lower()
-            if any(part in lowered for part in SENSITIVE_KEY_PARTS):
-                return True
-            if _contains_sensitive_key(nested):
-                return True
-    elif isinstance(value, list):
-        return any(_contains_sensitive_key(item) for item in value)
-    return False
 
 
 class EventRecord(BaseModel):
@@ -66,22 +55,18 @@ class EventRecord(BaseModel):
     def timestamp_is_aware(cls, value: datetime) -> datetime:
         if value.tzinfo is None:
             raise ValueError("event timestamp must include a timezone")
-        return value
+        return value.astimezone(timezone.utc)
 
     @field_validator("metadata")
     @classmethod
     def metadata_is_safe_and_bounded(cls, value: dict[str, Any]) -> dict[str, Any]:
-        if _contains_sensitive_key(value):
-            raise ValueError("event metadata contains a sensitive key")
-        try:
-            encoded = json.dumps(
-                value, sort_keys=True, separators=(",", ":"), allow_nan=False
-            ).encode()
-        except (TypeError, ValueError) as error:
-            raise ValueError("event metadata must be JSON serializable") from error
-        if len(encoded) > MAX_METADATA_BYTES:
-            raise ValueError(f"event metadata must be at most {MAX_METADATA_BYTES} JSON bytes")
-        return value
+        return normalize_json_object(
+            value,
+            label="event metadata",
+            max_bytes=MAX_METADATA_BYTES,
+            reject_sensitive=True,
+            reject_credential_urls=True,
+        )
 
 
 class EventWriteError(RuntimeError):
@@ -103,15 +88,18 @@ class MemoryEventSink:
 
     def __init__(self, *, fail_writes: bool = False) -> None:
         self._events: list[EventRecord] = []
+        self._lock = threading.Lock()
         self.fail_writes = fail_writes
 
     def emit(self, event: EventRecord) -> None:
         if self.fail_writes:
             raise EventWriteError("injected event write failure")
-        self._events.append(event)
+        with self._lock:
+            self._events.append(event.model_copy(deep=True))
 
     def list_events(self) -> list[EventRecord]:
-        return list(self._events)
+        with self._lock:
+            return [event.model_copy(deep=True) for event in self._events]
 
 
 class RedisEventSink:
@@ -143,6 +131,20 @@ class RedisEventSink:
 
 def export_events_jsonl(events: Iterable[EventRecord], destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open("w", encoding="utf-8") as output:
-        for event in events:
-            output.write(event.model_dump_json() + "\n")
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=destination.parent,
+            prefix=f".{destination.name}.",
+            delete=False,
+        ) as output:
+            temporary_path = Path(output.name)
+            for event in events:
+                output.write(event.model_dump_json() + "\n")
+        os.replace(temporary_path, destination)
+    except Exception:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise

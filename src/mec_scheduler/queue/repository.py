@@ -23,12 +23,11 @@ from mec_scheduler.events import (
     EventRecord,
     EventSink,
     EventType,
-    EventWriteError,
     RedisEventSink,
     export_events_jsonl,
 )
 from mec_scheduler.queue.task_queue import RedisKeys
-from mec_scheduler.scheduling.service import SchedulingPolicyFactory
+from mec_scheduler.scheduling.service import SchedulingPolicyRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +36,19 @@ class TaskRepository:
     """Own all persistence for task records, queue membership, and worker liveness."""
 
     def __init__(
-        self, client: Redis, prefix: str = "mec", event_sink: EventSink | None = None
+        self,
+        client: Redis,
+        prefix: str = "mec",
+        event_sink: EventSink | None = None,
+        policy_registry: SchedulingPolicyRegistry | None = None,
     ) -> None:
         self.client = client
         self.keys = RedisKeys(prefix)
         self.event_sink = (
             event_sink if event_sink is not None else RedisEventSink(client, self.keys)
+        )
+        self.policy_registry = (
+            policy_registry if policy_registry is not None else SchedulingPolicyRegistry.builtin()
         )
 
     def _emit(
@@ -70,7 +76,7 @@ class TaskRepository:
                     metadata=metadata or {},
                 )
             )
-        except EventWriteError:
+        except Exception:
             logger.exception(
                 "event delivery failed after core state commit "
                 "event_type=%s task_id=%s worker_id=%s",
@@ -189,7 +195,6 @@ class TaskRepository:
         Redis WATCH detects a rival claim or cancellation. The policy sorts records at
         claim time, allowing a policy update to affect all still-queued work safely.
         """
-        policy = SchedulingPolicyFactory.get(policy_name)
         for _ in range(8):
             pipeline = self.client.pipeline()
             try:
@@ -212,7 +217,7 @@ class TaskRepository:
                     pipeline.zrem(self.keys.queue, *queued_ids)
                     pipeline.execute()
                     continue
-                selected = policy.order(candidates)[0]
+                selected = self.policy_registry.order_candidates(policy_name, candidates)[0]
                 claimed = transition_task(
                     selected, TaskStatus.RUNNING, worker_id=worker_id
                 ).model_copy(update={"scheduling_policy": policy_name})

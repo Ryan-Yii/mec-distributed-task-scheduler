@@ -6,7 +6,7 @@ import math
 import subprocess
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from mec_scheduler.core.serialization import normalize_json_object
 from mec_scheduler.domain.enums import SchedulingPolicyName
 from mec_scheduler.domain.models import TaskRecord, utc_now
 
@@ -34,11 +35,7 @@ class WorkloadTraceEntry(BaseModel):
     @field_validator("payload")
     @classmethod
     def payload_is_json_serializable(cls, value: dict[str, Any]) -> dict[str, Any]:
-        try:
-            json.dumps(value, sort_keys=True, allow_nan=False)
-        except (TypeError, ValueError) as error:
-            raise ValueError("trace payload must be JSON serializable") from error
-        return value
+        return normalize_json_object(value, label="trace payload", max_bytes=1024 * 1024)
 
     def to_task(self, run_id: str) -> TaskRecord:
         """Create a pending record; the normal registry still validates its payload."""
@@ -123,16 +120,18 @@ class RunManifest(BaseModel):
     def started_at_is_aware(cls, value: datetime) -> datetime:
         if value.tzinfo is None:
             raise ValueError("started_at must include a timezone")
-        return value
+        return value.astimezone(timezone.utc)
 
     @field_validator("configuration")
     @classmethod
     def configuration_is_json_serializable(cls, value: dict[str, Any]) -> dict[str, Any]:
-        try:
-            json.dumps(value, sort_keys=True, allow_nan=False)
-        except (TypeError, ValueError) as error:
-            raise ValueError("configuration must be JSON serializable") from error
-        return value
+        return normalize_json_object(
+            value,
+            label="configuration",
+            max_bytes=64 * 1024,
+            reject_sensitive=True,
+            reject_credential_urls=True,
+        )
 
     def write_json(self, destination: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -190,8 +189,8 @@ class TraceReplay:
         software_version: str | None = None,
     ) -> RunManifest:
         """Replay in offset/request-ID order and always write one run manifest on success."""
-        if speed_multiplier <= 0:
-            raise ValueError("speed_multiplier must be greater than zero")
+        if not math.isfinite(speed_multiplier) or speed_multiplier <= 0:
+            raise ValueError("speed_multiplier must be finite and greater than zero")
         manifest_configuration = dict(configuration or {})
         manifest_configuration["speed_multiplier"] = speed_multiplier
         manifest = RunManifest(

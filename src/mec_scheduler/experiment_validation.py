@@ -52,6 +52,10 @@ def validate_experiment_data(
 ) -> list[str]:
     """Return every detected contract violation rather than stopping at the first one."""
     errors: list[str] = []
+    if not tasks:
+        errors.append("task export is empty")
+    if not events:
+        errors.append("event export is empty")
     task_ids = [task.id for task in tasks]
     for task_id in sorted(_duplicates(task_ids)):
         errors.append(f"duplicate task_id: {task_id}")
@@ -109,6 +113,25 @@ def validate_experiment_data(
                     f"does not match state {task.status.value}"
                 )
 
+        present_event_types = {event.event_type for event in task_events.get(task.id, [])}
+        required_event_types = {EventType.TASK_SUBMITTED, EventType.TASK_QUEUED}
+        if task.status in {TaskStatus.RUNNING, TaskStatus.SUCCESS, TaskStatus.FAILED}:
+            required_event_types.update({EventType.TASK_CLAIMED, EventType.TASK_STARTED})
+        if task.status in {TaskStatus.SUCCESS, TaskStatus.FAILED, TaskStatus.CANCELLED}:
+            required_event_types.add(
+                {
+                    TaskStatus.SUCCESS: EventType.TASK_COMPLETED,
+                    TaskStatus.FAILED: EventType.TASK_FAILED,
+                    TaskStatus.CANCELLED: EventType.TASK_CANCELLED,
+                }[task.status]
+            )
+        if task.status is TaskStatus.CANCELLED and task.started_at is not None:
+            required_event_types.update({EventType.TASK_CLAIMED, EventType.TASK_STARTED})
+        for missing in sorted(
+            required_event_types - present_event_types, key=lambda item: item.value
+        ):
+            errors.append(f"task {task.id} missing required event {missing.value}")
+
     for status, event_type in [
         (TaskStatus.SUCCESS, EventType.TASK_COMPLETED),
         (TaskStatus.FAILED, EventType.TASK_FAILED),
@@ -131,21 +154,29 @@ def validate_experiment_data(
             errors.append(f"event run_id is inconsistent with expected {expected_run_id}")
     if len(run_ids) > 1:
         errors.append(f"multiple run_id values found: {sorted(run_ids)}")
+    if run_ids:
+        for task in tasks:
+            if task.run_id is None:
+                errors.append(f"task run_id is missing for {task.id}")
+        for event in events:
+            if event.task_id is not None and event.run_id is None:
+                errors.append(f"event run_id is missing for {event.event_id}")
     return errors
 
 
-def _load_jsonl(path: Path, model: type[TaskRecord] | type[EventRecord]):
+def _load_jsonl(
+    path: Path, model: type[TaskRecord] | type[EventRecord]
+) -> tuple[list[TaskRecord] | list[EventRecord], list[str]]:
     records = []
+    errors: list[str] = []
     for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
             records.append(model.model_validate_json(line))
         except Exception as error:
-            raise ValueError(
-                f"invalid {path.name} record at line {line_number}: {error}"
-            ) from error
-    return records
+            errors.append(f"invalid {path.name} record at line {line_number}: {error}")
+    return records, errors
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -155,12 +186,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-id")
     arguments = parser.parse_args(argv)
     try:
-        tasks = _load_jsonl(arguments.tasks, TaskRecord)
-        events = _load_jsonl(arguments.events, EventRecord)
-        errors = validate_experiment_data(tasks, events, arguments.run_id)
-    except (OSError, ValueError) as error:
+        tasks, task_errors = _load_jsonl(arguments.tasks, TaskRecord)
+        events, event_errors = _load_jsonl(arguments.events, EventRecord)
+    except OSError as error:
         print(f"Experiment data validation failed: {error}", file=sys.stderr)
         return 1
+    errors = [*task_errors, *event_errors]
+    errors.extend(
+        validate_experiment_data(
+            list(tasks),  # type: ignore[arg-type]
+            list(events),  # type: ignore[arg-type]
+            arguments.run_id,
+        )
+    )
     if errors:
         print("Experiment data validation failed:", *errors, sep="\n", file=sys.stderr)
         return 1

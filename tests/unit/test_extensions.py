@@ -1,15 +1,18 @@
 import multiprocessing
+import random
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import fakeredis
 import pytest
 from pydantic import BaseModel, ValidationError
 
 from mec_scheduler.domain.enums import SchedulingPolicyName, TaskStatus, WorkerState
-from mec_scheduler.domain.models import TaskRecord, WorkerCapability, WorkerRecord
+from mec_scheduler.domain.models import TaskRecord, WorkerCapability, WorkerRecord, utc_now
 from mec_scheduler.queue.repository import TaskRepository
 from mec_scheduler.scheduling.base import SchedulingPolicy
 from mec_scheduler.scheduling.service import (
+    InvalidPolicySelectionError,
     SchedulingPolicyRegistry,
     UnknownSchedulingPolicyError,
 )
@@ -53,6 +56,24 @@ class LegacyEchoHandler:
     payload_model = EchoPayload
 
     def execute(self, payload: EchoPayload, cancel_event) -> dict[str, int]:
+        return {"value": payload.value}
+
+
+class TypeErrorHandler:
+    task_type = "type-error"
+    payload_model = EchoPayload
+
+    def __init__(self, calls_path: str) -> None:
+        self.calls_path = calls_path
+
+    def handle(self, task: TaskRecord, cancel_signal) -> HandlerResult:
+        with Path(self.calls_path).open("a", encoding="utf-8") as output:
+            output.write("handle\n")
+        raise TypeError("handler-internal type error")
+
+    def execute(self, payload: EchoPayload, cancel_event) -> dict[str, int]:
+        with Path(self.calls_path).open("a", encoding="utf-8") as output:
+            output.write("legacy\n")
         return {"value": payload.value}
 
 
@@ -111,6 +132,17 @@ def test_legacy_execute_handler_remains_compatible() -> None:
     assert outcome.result == {"value": 7}
 
 
+def test_new_handler_type_error_is_not_retried_as_legacy(tmp_path: Path) -> None:
+    calls = tmp_path / "calls.txt"
+    outcome = execute_with_timeout(
+        TypeErrorHandler(str(calls)), make_task("type-error", "type-error"), 2
+    )
+
+    assert outcome.kind is ExecutionOutcome.FAILURE
+    assert outcome.error == "handler-internal type error"
+    assert calls.read_text(encoding="utf-8").splitlines() == ["handle"]
+
+
 @pytest.mark.parametrize("name", list(SchedulingPolicyName))
 def test_builtin_policies_share_stable_protocol(name: SchedulingPolicyName) -> None:
     policy = SchedulingPolicyRegistry.builtin().get(name)
@@ -122,6 +154,67 @@ def test_builtin_policies_share_stable_protocol(name: SchedulingPolicyName) -> N
 def test_policy_registry_fails_explicitly_for_unknown_name() -> None:
     with pytest.raises(UnknownSchedulingPolicyError, match="unknown scheduling policy"):
         SchedulingPolicyRegistry.builtin().get("not-a-policy")
+
+
+def test_policy_registry_orders_shuffled_candidates_deterministically() -> None:
+    created = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    tasks = [
+        TaskRecord(
+            id=task_id,
+            task_type="sleep",
+            payload={"seconds": 0.1},
+            status=TaskStatus.QUEUED,
+            queued_at=created,
+            created_at=created,
+        )
+        for task_id in ["c", "a", "b"]
+    ]
+    registry = SchedulingPolicyRegistry.builtin()
+    expected = ["a", "b", "c"]
+    for seed in range(10):
+        shuffled = list(tasks)
+        random.Random(seed).shuffle(shuffled)
+        for name in SchedulingPolicyName:
+            assert [task.id for task in registry.order_candidates(name, shuffled)] == expected
+
+
+def test_policy_registry_empty_and_illegal_candidates_are_explicit() -> None:
+    registry = SchedulingPolicyRegistry.builtin()
+
+    assert registry.order_candidates(SchedulingPolicyName.FIFO, []) == []
+    with pytest.raises(InvalidPolicySelectionError, match="queued candidates"):
+        registry.order_candidates(SchedulingPolicyName.FIFO, [make_task("pending")])
+
+
+def test_custom_policy_cannot_return_unknown_or_modified_candidate() -> None:
+    class UnknownCandidatePolicy:
+        name = "unknown-candidate"
+
+        def key(self, task: TaskRecord) -> tuple[object, ...]:
+            return (task.id,)
+
+        def order(self, tasks) -> list[TaskRecord]:
+            return [make_task("invented").model_copy(update={"status": TaskStatus.QUEUED})]
+
+    registry = SchedulingPolicyRegistry()
+    registry.register(UnknownCandidatePolicy())
+    queued = make_task("real").model_copy(
+        update={"status": TaskStatus.QUEUED, "queued_at": utc_now()}
+    )
+
+    with pytest.raises(InvalidPolicySelectionError, match="same candidate records"):
+        registry.order_candidates("unknown-candidate", [queued])
+
+    repository = TaskRepository(
+        fakeredis.FakeRedis(decode_responses=True),
+        prefix="invalid-custom-policy",
+        policy_registry=registry,
+    )
+    repository.enqueue(make_task("queued"), SchedulingPolicyName.FIFO)
+    with pytest.raises(InvalidPolicySelectionError, match="same candidate records"):
+        repository.claim_next("worker-a", "unknown-candidate")  # type: ignore[arg-type]
+    assert repository.get_task("queued").status is TaskStatus.QUEUED
+    assert repository.queue_length() == 1
 
 
 def test_worker_capability_defaults_and_legacy_json_are_compatible() -> None:
@@ -154,6 +247,18 @@ def test_worker_capability_is_bounded_and_heartbeat_preserves_it() -> None:
         WorkerCapability(tags={"x" * 65: "value"})
     with pytest.raises(ValidationError):
         WorkerCapability(tags={"nested": {"unsafe": "value"}})
+    with pytest.raises(ValidationError, match="1-64"):
+        WorkerCapability(tags={"x" * 65: "value"})
+    with pytest.raises(ValidationError, match="at most 256"):
+        WorkerCapability(tags={"label": "x" * 257})
+    with pytest.raises(ValidationError, match="4096 JSON bytes"):
+        WorkerCapability(tags={f"key-{index}": "x" * 200 for index in range(32)})
+    with pytest.raises(ValidationError):
+        WorkerCapability(tags={"value": float("nan")})
+    with pytest.raises(ValidationError):
+        WorkerCapability(tags={"value": float("inf")})
+    with pytest.raises(ValidationError):
+        WorkerCapability(tags={"secret": "do-not-expose"})
 
 
 def test_registration_without_capability_preserves_existing_metadata() -> None:

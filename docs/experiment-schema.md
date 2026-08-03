@@ -21,6 +21,11 @@ Replay sorts by `(arrival_offset_ms, request_id)`. `speed_multiplier` changes th
 clock; tests use an injected sleeper and do not wait in real time. `scripts/replay_workload.py`
 submits only task types already present in the explicit built-in registry.
 
+The trace digest hashes canonical JSON for each record in original file order. Reordering lines
+therefore changes the digest even when equal-offset requests replay in the same request-ID order.
+NaN and Infinity speed multipliers are invalid. A sleeper or submission exception stops replay,
+is returned to the caller, and leaves no completed manifest.
+
 ## Run Manifest JSON
 
 Every successful replay writes a JSON manifest containing `run_id`, `started_at`, `git_commit`,
@@ -29,6 +34,11 @@ Every successful replay writes a JSON manifest containing `run_id`, `started_at`
 does not fabricate a version. Configuration must be JSON serializable and includes the replay
 speed multiplier.
 
+Manifest configuration is bounded and defensively copied. Sensitive key names, environment maps,
+credential-bearing URLs, non-finite values, and non-JSON values are rejected. The manifest records
+the checked-out commit but does not currently record whether the working tree is dirty; callers
+that require that distinction must run replay from a verified clean checkout.
+
 ## Task and Event JSONL
 
 The repository exports task records sorted by `task_id` and events in sink append order. Events
@@ -36,6 +46,10 @@ contain only references and bounded metadata, not an unconditional copy of task 
 rejects non-JSON values, sensitive key names, and values over 4096 JSON bytes. Core task state is
 committed before event delivery; a delivery failure is logged explicitly and does not roll back
 or corrupt that state.
+
+The default Redis event keys have no automatic TTL. Long-running users must define retention for
+their namespace after export. JSONL export writes a complete temporary file and atomically replaces
+the destination so concurrent exporters do not expose interleaved partial lines.
 
 ## Validation
 
@@ -48,7 +62,8 @@ uv run python scripts/validate_experiment_data.py \
   --run-id RUN_ID
 ~~~
 
-The validator checks uniqueness, lifecycle timestamp order, terminal-event counts, references,
-non-negative duration, allowed event transitions, and run-ID consistency. It returns a nonzero
-exit code on any failure. It validates recorded mechanics only; it does not compare FIFO, SJF, or
-Priority performance.
+The validator checks non-empty exports, uniqueness, required lifecycle events, timestamp order,
+terminal-event counts, references, non-negative duration, allowed transitions, and run-ID
+consistency. It aggregates line-specific malformed-record errors where parsing can continue and
+returns a nonzero exit code on any failure. It validates recorded mechanics only; it does not
+compare FIFO, SJF, or Priority performance.

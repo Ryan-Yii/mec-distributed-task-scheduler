@@ -103,3 +103,18 @@ async def test_worker_api_serializes_capability_defaults_and_metadata(app) -> No
     assert worker["active_tasks"] == 0
     assert worker["queue_depth"] == 0
     assert worker["tags"] == {"zone": "east"}
+
+
+def test_openapi_reflects_worker_and_experiment_fields(app) -> None:
+    schemas = app.openapi()["components"]["schemas"]
+
+    worker_fields = schemas["WorkerView"]["properties"]
+    task_fields = schemas["TaskRecord"]["properties"]
+    assert {
+        "worker_type",
+        "capacity",
+        "active_tasks",
+        "queue_depth",
+        "tags",
+    } <= worker_fields.keys()
+    assert {"run_id", "estimated_size"} <= task_fields.keys()

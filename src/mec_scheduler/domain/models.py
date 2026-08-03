@@ -1,12 +1,12 @@
 """Persistent models used by Redis repositories and services."""
 
-import json
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from mec_scheduler.core.serialization import normalize_json_object
 from mec_scheduler.domain.enums import SchedulingPolicyName, TaskStatus, WorkerState
 
 
@@ -82,9 +82,16 @@ class WorkerCapability(BaseModel):
                 raise ValueError("worker tag keys must be 1-64 characters")
             if isinstance(tag_value, str) and len(tag_value) > 256:
                 raise ValueError("worker string tag values must be at most 256 characters")
-        if len(json.dumps(value, sort_keys=True, allow_nan=False).encode()) > 4096:
-            raise ValueError("worker tags must be at most 4096 JSON bytes")
-        return value
+        return cast(
+            dict[str, str | int | float | bool],
+            normalize_json_object(
+                value,
+                label="worker tags",
+                max_bytes=4096,
+                reject_sensitive=True,
+                reject_credential_urls=True,
+            ),
+        )
 
 
 class WorkerRecord(WorkerCapability):
