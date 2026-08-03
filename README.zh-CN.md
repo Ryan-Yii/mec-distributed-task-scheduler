@@ -3,39 +3,56 @@
 [![CI](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/actions/workflows/ci.yml/badge.svg)](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/Ryan-Yii/mec-distributed-task-scheduler?label=release)](https://github.com/Ryan-Yii/mec-distributed-task-scheduler/releases/tag/v0.1.0)
 
 [English README](README.md)
 
-这是一个面向研究的参考实现，用于研究可靠的分布式任务执行与策略控制调度。Phase 1 强调透明的系统机制和可复现行为，而非生产部署。
+MEC 分布式任务调度器是可供下游研究系统复用的 Redis-backed 分布式任务调度基础设施，
+未来的 LLM 推理 Benchmark 和负载感知调度项目可以在此基础上构建。它提供透明的任务执行和
+策略控制机制；它不是独立扩张的 MEC 调度论文路线，也不是生产服务。
 
-## 系统概览
+## 当前状态
+
+项目当前处于 **foundation** 阶段。
 
 | 领域 | 当前实现 |
 | --- | --- |
 | 控制面 | FastAPI |
 | 状态与队列 | Redis |
-| 执行 | 可扩展 Worker |
-| 策略 | FIFO、SJF、Priority |
-| 可靠性 | 原子领取、重试、超时、心跳 |
-| 可观测性 | Streamlit dashboard |
+| 执行 | 使用已注册安全任务的可扩展 Worker |
+| 策略 | FIFO、Shortest Job First (SJF)、Priority |
+| 可靠性机制 | 原子领取、重试、超时、心跳、协作式取消 |
+| 可视化 | Streamlit dashboard |
 | 部署 | Docker Compose |
 | 验证 | pytest、真实 Redis 测试、smoke test、CI |
 
-当前 Phase 1 是通用分布式任务调度基础设施，尚未建模无线链路、移动设备、edge/cloud placement、传输能耗或 MEC 卸载决策；也不执行任意模型训练。它为后续受控 ML workload 与调度研究提供系统基础。
+已实现：类型化任务提交、Redis 任务和队列记录、三种基础策略、原子领取、多 Worker、
+心跳、超时隔离、重试、协作式取消、dashboard 可视化、Docker Compose 和自动化测试。
+
+未实现：正式策略性能结论、lease recovery、exactly-once execution、幂等提交、HA Redis、
+认证、multi-tenancy、Kubernetes、生产安全、GPU Worker、LLM 推理引擎、模型执行、Token 指标、
+TTFT、TPOT 或负载感知 LLM 策略。`main` 不报告某种策略更快、更公平或整体更优的结论。
+
+后续 Benchmark 必须由可复现 workload、重复实验、原始数据和明确的解释边界支持。现有的
+诊断性 benchmark 工具不是已完成的研究评测，也不构成通用性能结论。
 
 ## 可靠性边界
 
-- Redis WATCH/MULTI 原子领取可避免并发 Worker 成功领取同一条 queued record。
-- 中央状态机只允许 PENDING -> QUEUED -> RUNNING -> SUCCESS、FAILED 或 CANCELLED；重试从 RUNNING 回到 QUEUED。
-- FIFO、SJF、Priority 都有稳定的创建时间和任务 ID tie-break。
-- Worker 心跳用于推导 online/offline 状态。
-- 已注册任务在子进程内运行并具有真实 timeout；运行中取消仅是协作式的。
-- Phase 1 中 Redis 是任务、队列、策略和 Worker 状态的唯一来源。
+- Redis WATCH/MULTI 原子地防止两个并发 Worker 成功领取同一条 queued record。
+- 中央状态机只允许 `PENDING -> QUEUED -> RUNNING -> SUCCESS`、`FAILED` 或 `CANCELLED`，
+  并允许从 `RUNNING` 重试到 `QUEUED`。
+- FIFO、SJF、Priority 使用已记录的稳定创建时间和任务 ID tie-break。
+- Worker 会注册并刷新心跳；online/offline 状态由心跳年龄推导。
+- 已注册任务在子进程中运行，并具有真实 timeout；运行中的取消是协作式的，依赖 Handler
+  检查取消信号。
+- Redis 是 Phase 1 中任务、队列、策略和 Worker 状态的唯一来源。
 
-项目不提供端到端 exactly-once execution。Worker 在领取后崩溃可能留下 RUNNING 记录，当前没有自动 lease recovery；外部副作用需要调用方自行设计幂等性。Redis 数据丢失会丢失 Phase 1 状态。这些是研究系统的明确边界，不是生产级保证。
+当前不是端到端 exactly-once execution。Worker 在领取后崩溃可能留下 `RUNNING` 任务；
+尚未实现自动 lease recovery。外部副作用需要 Handler 自行设计幂等性。Redis 持久化丢失会
+造成调度状态丢失。这些是研究基础设施的明确限制，不是生产级保证。
 
 ## 快速启动
+
+Docker Compose 使用可扩展的 Worker 服务：
 
 ~~~bash
 docker compose up --build --scale worker=3
@@ -45,15 +62,16 @@ docker compose up --build --scale worker=3
 - OpenAPI 文档：`http://localhost:8000/docs`
 - Streamlit dashboard：`http://localhost:8501`
 
-这些是默认 Docker Compose 端口。停止但保留数据：
+这些是默认 Docker Compose 端口。停止但保留 Redis 数据：
 
 ~~~bash
 docker compose down
 ~~~
 
-项目绝不会自动删除 volume；只有明确要清空演示数据时才手动运行 docker compose down -v。
+项目不会自动删除 volume。只有明确要清空命名的演示数据时才使用
+`docker compose down -v`。
 
-本地验证：
+本地开发：
 
 ~~~bash
 uv sync --all-groups
@@ -62,36 +80,45 @@ uv run ruff format --check .
 uv run pytest -q
 ~~~
 
-## 计划中的 Phase 1.1 Benchmark
+## 架构
 
-当前 Phase 1 提供调度与执行系统基础。后续 Phase 1.1 将统一完成研究级策略
-benchmark，包括：
+~~~mermaid
+flowchart TD
+  User --> API
+  API --> Repository
+  Repository --> Redis
+  WorkerRunner --> Repository
+  WorkerRunner --> ChildProcess
+  ChildProcess --> WorkerRunner
+  API --> Streamlit
+~~~
 
-- 确定性和可重复 workload；
-- 多随机种子重复运行；
-- FIFO、SJF、Priority 对比；
-- 多种任务分布和 Worker 数量；
-- queue wait、turnaround、throughput、fairness、retry 和 timeout；
-- 故障注入与恢复实验；
-- 原始记录重建验证和明确的解释边界。
+关于 key、合法状态转换、原子领取和失败模式，见[架构文档](docs/architecture.md)。
 
-当前 `main` 不报告任何策略性能实验结果。
+## 与下游研究的关系
 
-## 当前范围与非目标
+`mec-distributed-task-scheduler` 提供可复用的队列、Worker 注册和心跳、任务生命周期
+处理与基础策略控制接口。下游研究仓库可以在这些机制上构建可控 workload 和领域实验，但
+不能将本仓库视为其结论的证据。
 
-已实现：typed task submission、Redis records/queue、FIFO/SJF/Priority、atomic claim、多 Worker、heartbeat、timeout isolation、retries、cooperative cancellation、Streamlit、Docker Compose、自动化测试。
+- [mec-rdho-offloading](https://github.com/Ryan-Yii/mec-rdho-offloading) 是独立的、面向论文
+  的 MEC 优化实验项目。
+- 未来的 LLM 研究仓库可以复用本基础设施的请求队列、Worker、生命周期记录和策略调用；
+  它必须自行负责模型推理、GPU Worker、动态请求负载、TTFT、TPOT、吞吐量和负载感知策略。
+  此处不添加任何尚未公开仓库的链接。
 
-未实现：network-aware MEC placement、设备或 edge/cloud topology、带宽/传输时延/能耗/QoE 卸载指标、认证、multi-tenancy、Kubernetes、HA Redis、生产安全、reinforcement learning、任意代码执行或任意模型训练。
+参阅 [LLM 集成指南](docs/llm-integration.md) 和规划中的
+[扩展点边界](docs/extension-points.md)。
 
 ## 路线图
 
-- **Phase 1.1：研究级系统 benchmark** - 可重复 workload、策略 latency/throughput 记录、failure injection。
-- **Phase 2：MEC-aware scheduling** - edge node metadata、capacity/load、deadline-aware placement、network/execution latency、energy/QoE metrics 和动态 workload。
-- **Phase 3：learning-based scheduling** - 受控 ML workload、contextual/RL policy、generalization tests、safety fallback，以及与规则和优化方法的比较。
+- **v0.1.x：**稳定的分布式调度基础，包括 API、Redis、Worker、任务生命周期、基础策略、
+  测试和 Docker Compose。
+- **v0.2.x：**规划中的扩展接口、结构化实验事件和确定性 workload replay。
+- **v0.3.x：**规划中的 lease recovery、幂等提交和故障恢复增强。
+- **下游研究：**在独立研究仓库中进行 LLM inference benchmarking 和 load-aware scheduling。
 
-## 相关项目
-
-面向论文的 QoE 与公平感知 MEC 优化实验见 [mec-rdho-offloading](https://github.com/Ryan-Yii/mec-rdho-offloading)。
+不承诺具体发布日期。详细内容见[路线图](docs/roadmap.md)。
 
 ## License
 

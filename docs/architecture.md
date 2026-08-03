@@ -69,4 +69,6 @@ This protects against two workers successfully claiming the same queued record. 
 - Redis is the sole Phase 1 store. Redis data loss removes task, queue, policy, and worker state.
 - The system provides no authentication, multi-tenancy, HA Redis, Kubernetes orchestration, or production security controls.
 
-These explicit boundaries keep the implementation suitable as a research-oriented distributed-systems foundation while avoiding production-system claims.
+These explicit boundaries keep the implementation suitable as a reusable research-systems
+foundation while avoiding production-system claims. Downstream repositories own domain-specific
+workloads, runtimes, and performance conclusions.
