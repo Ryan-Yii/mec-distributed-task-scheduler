@@ -16,6 +16,10 @@ production service.
 
 The project is in its **foundation** stage.
 
+The v0.3.0 research-foundation release freezes the general-purpose Scheduler feature set. A
+historical v0.1.0 release exists; v0.3.0 is the first release that includes the extension,
+experiment-instrumentation, and recovery contracts described here.
+
 | Area | Current implementation |
 | --- | --- |
 | Control plane | FastAPI |
@@ -57,8 +61,8 @@ completed research evaluation or a general performance claim.
   cancellation signal.
 - The separate recovery service requeues an expired leased task when retries remain, or records
   `FAILED` with `lease_expired`; a cancellation already requested at recovery time wins.
-- Optional idempotency keys deduplicate the same normalized request within a bounded retention
-  period. The same key with a different request is rejected.
+- Optional idempotency keys deduplicate the same normalized request while its task is active and
+  through a bounded terminal-retention period. The same key with a different request is rejected.
 - Redis is the source of truth for task, queue, lease, idempotency-index, policy, and worker state.
 
 This is not end-to-end exactly-once execution. After an execution lease expires, the handler can
@@ -139,18 +143,14 @@ See [LLM integration guidance](docs/llm-integration.md) and the implemented
 [experiment schema](docs/experiment-schema.md) documents trace, manifest, event, export, and
 validation contracts.
 
-## Roadmap
+## Maintenance Status
 
-- **v0.1.x:** stable distributed-scheduling foundation: API, Redis, workers, task lifecycle,
-  basic policies, tests, and Docker Compose.
-- **v0.2.x:** maintain and extend the implemented handler, policy, capability, event, trace,
-  manifest, and validation interfaces without adding domain-specific runtimes.
-- **v0.3.x:** maintain execution leases, fencing, recovery, and idempotent submission; add only
-  compatibility-preserving fault-recovery hardening.
-- **Downstream research:** LLM inference benchmarking and load-aware scheduling in separate
-  research repositories.
+The general Scheduler's main feature set is now frozen. Future changes are limited to bug fixes,
+compatibility improvements, and the smallest interfaces required for downstream integration.
+LLM inference policies, runtimes, and experiment results belong in separate research repositories.
 
-No release date is implied. See [the detailed roadmap](docs/roadmap.md).
+See [v0.3.0 release notes](docs/release-notes/v0.3.0.md) and the
+[maintenance roadmap](docs/roadmap.md).
 
 ## License
 

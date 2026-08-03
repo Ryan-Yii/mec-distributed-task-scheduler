@@ -8,6 +8,8 @@ release from this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-08-03
+
 ### Added
 
 - Structured task-handler and scheduling-policy registries with compatibility for the existing
@@ -50,5 +52,6 @@ release from this file.
 - Task types are explicitly registered and payloads are validated; the API does not execute
   arbitrary submitted code.
 
-[Unreleased]: https://github.com/Ryan-Yii/mec-distributed-task-scheduler/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Ryan-Yii/mec-distributed-task-scheduler/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Ryan-Yii/mec-distributed-task-scheduler/compare/v0.1.0...v0.3.0
 [0.1.0]: https://github.com/Ryan-Yii/mec-distributed-task-scheduler/tree/v0.1.0

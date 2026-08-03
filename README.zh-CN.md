@@ -14,6 +14,9 @@ MEC 分布式任务调度器是可供下游研究系统复用的 Redis-backed �
 
 项目当前处于 **foundation** 阶段。
 
+v0.3.0 research-foundation release 冻结了通用 Scheduler 功能集。仓库已有历史 `v0.1.0`
+release；v0.3.0 是首个包含本文所述扩展、实验数据链路与恢复契约的正式版本。
+
 | 领域 | 当前实现 |
 | --- | --- |
 | 控制面 | FastAPI |
@@ -50,7 +53,8 @@ LLM 策略。`main` 不报告某种策略更快、更公平或整体更优的结
   协作式的，依赖 Handler 检查取消信号。
 - 独立 recovery 服务会在 lease 到期且仍可重试时重新入队，否则以 `lease_expired` 标记为
   `FAILED`；若恢复时已经请求取消，则取消优先。
-- 可选的 idempotency key 在有界保留期内去重相同的规范化请求；同一 key 对应不同请求会被拒绝。
+- 可选的 idempotency key 在任务活动期间及有界终态保留期内去重相同的规范化请求；同一 key 对应
+  不同请求会被拒绝。
 - Redis 是任务、队列、lease、幂等索引、策略和 Worker 状态的唯一来源。
 
 当前不是端到端 exactly-once execution。执行 lease 到期后 Handler 可能再次执行，因此外部
@@ -124,16 +128,12 @@ flowchart TD
 [扩展点边界](docs/extension-points.md)。[实验数据 schema](docs/experiment-schema.md)
 记录 trace、manifest、事件、导出和验证契约。
 
-## 路线图
+## 维护状态
 
-- **v0.1.x：**稳定的分布式调度基础，包括 API、Redis、Worker、任务生命周期、基础策略、
-  测试和 Docker Compose。
-- **v0.2.x：**维护和扩展已经实现的 Handler、策略、capability、事件、trace、manifest
-  与验证接口，不加入领域专用运行时。
-- **v0.3.x：**维护执行 lease、fencing、恢复和幂等提交；只增加保持兼容性的故障恢复增强。
-- **下游研究：**在独立研究仓库中进行 LLM inference benchmarking 和 load-aware scheduling。
+当前通用 Scheduler 的主要功能进入冻结状态。后续只接受 bug fix、compatibility 改进和下游集成
+所必需的最小接口变化；LLM 推理策略、运行时和实验结果进入独立研究仓库。
 
-不承诺具体发布日期。详细内容见[路线图](docs/roadmap.md)。
+详见 [v0.3.0 release notes](docs/release-notes/v0.3.0.md) 和[维护路线图](docs/roadmap.md)。
 
 ## License
 

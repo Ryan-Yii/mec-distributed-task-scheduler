@@ -8,5 +8,5 @@ authors:
 repository-code: "https://github.com/Ryan-Yii/mec-distributed-task-scheduler"
 url: "https://github.com/Ryan-Yii/mec-distributed-task-scheduler"
 license: MIT
-version: "0.1.0"
-date-released: "2026-07-22"
+version: "0.3.0"
+date-released: "2026-08-03"
