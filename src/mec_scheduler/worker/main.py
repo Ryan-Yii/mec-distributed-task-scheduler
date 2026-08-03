@@ -17,9 +17,13 @@ def main() -> None:
     configure_logging("worker", settings.log_level)
     runner = WorkerRunner(
         worker_id,
-        TaskRepository(create_redis_client(settings.redis_url)),
+        TaskRepository(
+            create_redis_client(settings.redis_url),
+            task_lease_seconds=settings.task_lease_seconds,
+        ),
         builtin_registry,
         settings.worker_heartbeat_interval_seconds,
+        lease_renew_interval_seconds=settings.task_lease_renew_interval_seconds,
     )
     runner.run_forever()
 

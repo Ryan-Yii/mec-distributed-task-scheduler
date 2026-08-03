@@ -11,7 +11,10 @@ from mec_scheduler.queue.repository import TaskRepository
 
 def get_repository(settings: Annotated[Settings, Depends(get_settings)]) -> TaskRepository:
     """Build a repository per dependency scope around the configured Redis URL."""
-    return TaskRepository(create_redis_client(settings.redis_url))
+    return TaskRepository(
+        create_redis_client(settings.redis_url),
+        task_lease_seconds=settings.task_lease_seconds,
+    )
 
 
 SettingsDependency = Annotated[Settings, Depends(get_settings)]

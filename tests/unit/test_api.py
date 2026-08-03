@@ -109,7 +109,7 @@ def test_openapi_reflects_worker_and_experiment_fields(app) -> None:
     schemas = app.openapi()["components"]["schemas"]
 
     worker_fields = schemas["WorkerView"]["properties"]
-    task_fields = schemas["TaskRecord"]["properties"]
+    task_fields = schemas["TaskView"]["properties"]
     assert {
         "worker_type",
         "capacity",
@@ -118,3 +118,43 @@ def test_openapi_reflects_worker_and_experiment_fields(app) -> None:
         "tags",
     } <= worker_fields.keys()
     assert {"run_id", "estimated_size"} <= task_fields.keys()
+    assert {"attempt", "claimed_at", "lease_expires_at", "last_renewed_at"} <= task_fields.keys()
+    assert "execution_token" not in task_fields
+
+
+@pytest.mark.asyncio
+async def test_idempotent_task_api_reuses_or_conflicts(app) -> None:
+    request = {
+        "task_type": "sleep",
+        "payload": {"seconds": 0.1},
+        "idempotency_key": "client-request-1",
+    }
+    async with client_for(app) as client:
+        first = await client.post("/api/v1/tasks", json=request)
+        second = await client.post("/api/v1/tasks", json=request)
+        conflict = await client.post(
+            "/api/v1/tasks",
+            json={**request, "payload": {"seconds": 0.2}},
+        )
+        invalid = await client.post(
+            "/api/v1/tasks",
+            json={**request, "idempotency_key": "contains spaces"},
+        )
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert first.json()["id"] == second.json()["id"]
+    assert "execution_token" not in first.json()
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+    assert invalid.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_task_api_without_idempotency_key_still_creates_new_tasks(app) -> None:
+    request = {"task_type": "sleep", "payload": {"seconds": 0.1}}
+    async with client_for(app) as client:
+        first = await client.post("/api/v1/tasks", json=request)
+        second = await client.post("/api/v1/tasks", json=request)
+
+    assert first.json()["id"] != second.json()["id"]

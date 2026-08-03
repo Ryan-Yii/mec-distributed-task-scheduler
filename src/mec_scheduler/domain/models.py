@@ -51,14 +51,32 @@ class TaskRecord(BaseModel):
     scheduling_policy: SchedulingPolicyName | None = None
     run_id: str | None = Field(default=None, min_length=1, max_length=128)
     estimated_size: int | None = Field(default=None, ge=0, le=10_000_000)
+    attempt: int = Field(default=0, ge=0)
+    execution_token: str | None = Field(default=None, min_length=32, max_length=64)
+    claimed_at: datetime | None = None
+    lease_expires_at: datetime | None = None
+    last_renewed_at: datetime | None = None
 
-    @field_validator("created_at", "queued_at", "started_at", "finished_at")
+    @field_validator(
+        "created_at",
+        "queued_at",
+        "started_at",
+        "finished_at",
+        "claimed_at",
+        "lease_expires_at",
+        "last_renewed_at",
+    )
     @classmethod
     def timestamps_are_aware(cls, value: datetime | None) -> datetime | None:
         """Reject naive timestamps so JSON records stay consistently UTC-aware."""
         if value is not None and value.tzinfo is None:
             raise ValueError("timestamps must include a timezone")
         return value
+
+    @property
+    def is_legacy_unleased(self) -> bool:
+        """Identify old running records that have no safe automatic expiry evidence."""
+        return self.status is TaskStatus.RUNNING and self.execution_token is None
 
 
 class WorkerCapability(BaseModel):

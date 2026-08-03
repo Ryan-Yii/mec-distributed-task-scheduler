@@ -23,13 +23,34 @@ TASK_EVENT_TYPES = {
     EventType.TASK_FAILED,
     EventType.TASK_RETRIED,
     EventType.TASK_CANCELLED,
+    EventType.LEASE_RENEWED,
+    EventType.LEASE_EXPIRED,
 }
 ALLOWED_EVENT_TRANSITIONS: dict[EventType | None, set[EventType]] = {
     None: {EventType.TASK_SUBMITTED, EventType.TASK_QUEUED, EventType.TASK_CANCELLED},
     EventType.TASK_SUBMITTED: {EventType.TASK_QUEUED, EventType.TASK_CANCELLED},
     EventType.TASK_QUEUED: {EventType.TASK_CLAIMED, EventType.TASK_CANCELLED},
-    EventType.TASK_CLAIMED: {EventType.TASK_STARTED, EventType.TASK_CANCELLED},
+    EventType.TASK_CLAIMED: {
+        EventType.TASK_STARTED,
+        EventType.LEASE_EXPIRED,
+        EventType.TASK_CANCELLED,
+    },
+    EventType.LEASE_RENEWED: {
+        EventType.LEASE_RENEWED,
+        EventType.LEASE_EXPIRED,
+        EventType.TASK_RETRIED,
+        EventType.TASK_COMPLETED,
+        EventType.TASK_FAILED,
+        EventType.TASK_CANCELLED,
+    },
+    EventType.LEASE_EXPIRED: {
+        EventType.TASK_RETRIED,
+        EventType.TASK_FAILED,
+        EventType.TASK_CANCELLED,
+    },
     EventType.TASK_STARTED: {
+        EventType.LEASE_RENEWED,
+        EventType.LEASE_EXPIRED,
         EventType.TASK_RETRIED,
         EventType.TASK_COMPLETED,
         EventType.TASK_FAILED,
@@ -116,7 +137,9 @@ def validate_experiment_data(
         present_event_types = {event.event_type for event in task_events.get(task.id, [])}
         required_event_types = {EventType.TASK_SUBMITTED, EventType.TASK_QUEUED}
         if task.status in {TaskStatus.RUNNING, TaskStatus.SUCCESS, TaskStatus.FAILED}:
-            required_event_types.update({EventType.TASK_CLAIMED, EventType.TASK_STARTED})
+            required_event_types.add(EventType.TASK_CLAIMED)
+            if task.error is None or task.error.code != "lease_expired":
+                required_event_types.add(EventType.TASK_STARTED)
         if task.status in {TaskStatus.SUCCESS, TaskStatus.FAILED, TaskStatus.CANCELLED}:
             required_event_types.add(
                 {

@@ -1,6 +1,7 @@
 """One authoritative implementation of task lifecycle transitions."""
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from mec_scheduler.domain.enums import TaskStatus
 from mec_scheduler.domain.models import TaskRecord, utc_now
@@ -38,19 +39,33 @@ def transition_task(
     *,
     worker_id: str | None = None,
     result: dict[str, object] | None = None,
+    at: datetime | None = None,
 ) -> TaskRecord:
     """Return a timestamped copy after validating an allowed lifecycle transition."""
     if target not in ALLOWED_TRANSITIONS[task.status]:
         raise InvalidTaskTransition(task.status, target)
 
-    now = utc_now()
+    now = at or utc_now()
     changes: dict[str, object] = {"status": target}
     if target is TaskStatus.QUEUED:
-        changes.update(queued_at=now, worker_id=None, cancel_requested=False)
+        changes.update(
+            queued_at=now,
+            worker_id=None,
+            cancel_requested=False,
+            execution_token=None,
+            claimed_at=None,
+            lease_expires_at=None,
+            last_renewed_at=None,
+        )
     elif target is TaskStatus.RUNNING:
         changes.update(started_at=now, worker_id=worker_id)
     elif target in {TaskStatus.SUCCESS, TaskStatus.FAILED, TaskStatus.CANCELLED}:
-        changes["finished_at"] = now
+        changes.update(
+            finished_at=now,
+            execution_token=None,
+            lease_expires_at=None,
+            last_renewed_at=None,
+        )
     if result is not None:
         changes["result"] = result
     return task.model_copy(update=changes)
