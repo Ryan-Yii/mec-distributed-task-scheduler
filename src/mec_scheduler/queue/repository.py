@@ -1,6 +1,8 @@
 """Redis-backed persistence with atomic queued-task claiming."""
 
+import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from redis import Redis
@@ -8,19 +10,74 @@ from redis.exceptions import RedisError, WatchError
 
 from mec_scheduler.core.exceptions import NotFoundError, RedisUnavailableError
 from mec_scheduler.domain.enums import SchedulingPolicyName, TaskStatus, WorkerState
-from mec_scheduler.domain.models import ErrorRecord, TaskRecord, WorkerRecord, utc_now
+from mec_scheduler.domain.models import (
+    ErrorRecord,
+    TaskRecord,
+    WorkerCapability,
+    WorkerRecord,
+    utc_now,
+)
 from mec_scheduler.domain.schemas import StatsResponse, WorkerView
 from mec_scheduler.domain.state_machine import transition_task
+from mec_scheduler.events import (
+    EventRecord,
+    EventSink,
+    EventType,
+    EventWriteError,
+    RedisEventSink,
+    export_events_jsonl,
+)
 from mec_scheduler.queue.task_queue import RedisKeys
 from mec_scheduler.scheduling.service import SchedulingPolicyFactory
+
+logger = logging.getLogger(__name__)
 
 
 class TaskRepository:
     """Own all persistence for task records, queue membership, and worker liveness."""
 
-    def __init__(self, client: Redis, prefix: str = "mec") -> None:
+    def __init__(
+        self, client: Redis, prefix: str = "mec", event_sink: EventSink | None = None
+    ) -> None:
         self.client = client
         self.keys = RedisKeys(prefix)
+        self.event_sink = (
+            event_sink if event_sink is not None else RedisEventSink(client, self.keys)
+        )
+
+    def _emit(
+        self,
+        event_type: EventType,
+        *,
+        task: TaskRecord | None = None,
+        worker: WorkerRecord | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Deliver instrumentation after core state commits, without rolling them back."""
+        try:
+            self.event_sink.emit(
+                EventRecord(
+                    event_type=event_type,
+                    task_id=task.id if task else None,
+                    worker_id=worker.worker_id if worker else (task.worker_id if task else None),
+                    attempt=task.retry_count if task else None,
+                    policy=(
+                        task.scheduling_policy.value
+                        if task and task.scheduling_policy is not None
+                        else None
+                    ),
+                    run_id=task.run_id if task else None,
+                    metadata=metadata or {},
+                )
+            )
+        except EventWriteError:
+            logger.exception(
+                "event delivery failed after core state commit "
+                "event_type=%s task_id=%s worker_id=%s",
+                event_type.value,
+                task.id if task else None,
+                worker.worker_id if worker else None,
+            )
 
     @staticmethod
     def _serialize(model: TaskRecord | WorkerRecord) -> str:
@@ -73,6 +130,10 @@ class TaskRepository:
                 pipeline.sadd(self.keys.tasks, queued.id)
                 pipeline.zadd(self.keys.queue, {queued.id: queued.created_at.timestamp()})
                 pipeline.execute()
+            self._emit(
+                EventType.TASK_SUBMITTED, task=queued, metadata={"task_type": queued.task_type}
+            )
+            self._emit(EventType.TASK_QUEUED, task=queued)
             return queued
         except RedisError as error:
             raise RedisUnavailableError("Unable to queue task in Redis") from error
@@ -159,6 +220,7 @@ class TaskRepository:
                 pipeline.zrem(self.keys.queue, selected.id)
                 pipeline.set(self.keys.task(selected.id), self._serialize(claimed))
                 pipeline.execute()
+                self._emit(EventType.TASK_CLAIMED, task=claimed)
                 return claimed
             except WatchError:
                 continue
@@ -178,6 +240,7 @@ class TaskRepository:
                     pipeline.zrem(self.keys.queue, task_id)
                     pipeline.set(self.keys.task(task_id), self._serialize(cancelled))
                     pipeline.execute()
+                self._emit(EventType.TASK_CANCELLED, task=cancelled)
                 return cancelled
             except RedisError as error:
                 raise RedisUnavailableError("Unable to cancel task") from error
@@ -201,6 +264,12 @@ class TaskRepository:
                 pipeline.set(self.keys.task(retry.id), self._serialize(retry))
                 pipeline.zadd(self.keys.queue, {retry.id: retry.queued_at.timestamp()})
                 pipeline.execute()
+            self._emit(
+                EventType.TASK_RETRIED,
+                task=retry,
+                metadata={"error_code": code},
+            )
+            self._emit(EventType.TASK_QUEUED, task=retry)
             return retry
         except RedisError as redis_error:
             raise RedisUnavailableError("Unable to retry task") from redis_error
@@ -219,7 +288,19 @@ class TaskRepository:
         if error_code and error_message:
             error = ErrorRecord(code=error_code, message=error_message)
             finished = finished.model_copy(update={"error": error, "errors": [*task.errors, error]})
-        return self.save_task(finished)
+        saved = self.save_task(finished)
+        event_type = {
+            TaskStatus.SUCCESS: EventType.TASK_COMPLETED,
+            TaskStatus.FAILED: EventType.TASK_FAILED,
+            TaskStatus.CANCELLED: EventType.TASK_CANCELLED,
+        }.get(status)
+        if event_type is not None:
+            self._emit(event_type, task=saved)
+        return saved
+
+    def record_task_started(self, task: TaskRecord) -> None:
+        """Record the worker's execution start after the atomic claim event."""
+        self._emit(EventType.TASK_STARTED, task=task)
 
     def save_worker(self, worker: WorkerRecord) -> WorkerRecord:
         """Persist registration or a heartbeat update."""
@@ -232,6 +313,29 @@ class TaskRepository:
         except RedisError as error:
             raise RedisUnavailableError("Unable to save worker in Redis") from error
 
+    def register_worker(
+        self, worker_id: str, capability: WorkerCapability | None = None
+    ) -> WorkerRecord:
+        """Register a worker with generic bounded capability defaults."""
+        current = self.get_worker(worker_id)
+        if capability is None:
+            capability_updates = WorkerCapability().model_dump() if current is None else {}
+        else:
+            capability_updates = capability.model_dump()
+        updates = capability_updates
+        updates.update(state=WorkerState.IDLE, current_task_id=None, last_heartbeat_at=utc_now())
+        worker = (
+            current.model_copy(update=updates)
+            if current is not None
+            else WorkerRecord(worker_id=worker_id, **updates)
+        )
+        saved = self.save_worker(worker)
+        self._emit(
+            EventType.WORKER_REGISTERED if current is None else EventType.WORKER_HEARTBEAT,
+            worker=saved,
+        )
+        return saved
+
     def get_worker(self, worker_id: str) -> WorkerRecord | None:
         """Return a worker registration when it exists."""
         try:
@@ -243,16 +347,26 @@ class TaskRepository:
         self, worker_id: str, state: WorkerState, current_task_id: str | None = None
     ) -> WorkerRecord:
         """Update a worker's liveness and current work descriptor."""
-        current = self.get_worker(worker_id) or WorkerRecord(worker_id=worker_id)
-        return self.save_worker(
+        current = self.get_worker(worker_id)
+        if current is None:
+            current = self.register_worker(worker_id)
+        saved = self.save_worker(
             current.model_copy(
                 update={
                     "state": state,
                     "current_task_id": current_task_id,
+                    "active_tasks": int(state is WorkerState.BUSY),
                     "last_heartbeat_at": utc_now(),
                 }
             )
         )
+        self._emit(
+            EventType.WORKER_OFFLINE
+            if state is WorkerState.STOPPED
+            else EventType.WORKER_HEARTBEAT,
+            worker=saved,
+        )
+        return saved
 
     def record_worker_outcome(self, worker_id: str, succeeded: bool) -> WorkerRecord:
         """Increment durable worker outcome counters after a terminal execution attempt."""
@@ -289,6 +403,22 @@ class TaskRepository:
             return int(self.client.zcard(self.keys.queue))
         except RedisError as error:
             raise RedisUnavailableError("Redis is unavailable") from error
+
+    def list_events(self) -> list[EventRecord]:
+        """Return append-ordered instrumentation records from the configured sink."""
+        return self.event_sink.list_events()
+
+    def export_events_jsonl(self, destination: Path) -> None:
+        """Export bounded event records in append order."""
+        export_events_jsonl(self.list_events(), destination)
+
+    def export_tasks_jsonl(self, destination: Path) -> None:
+        """Export task records sorted by ID for stable experiment files."""
+        tasks, _ = self.list_tasks(limit=100_000)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("w", encoding="utf-8") as output:
+            for task in sorted(tasks, key=lambda item: item.id):
+                output.write(task.model_dump_json() + "\n")
 
     def stats(self, offline_after_seconds: float) -> StatsResponse:
         """Calculate finite aggregate metrics from task and worker records."""

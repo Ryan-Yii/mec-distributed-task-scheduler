@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from mec_scheduler.domain.models import TaskRecord
+from mec_scheduler.tasks.base import CancellationSignal, HandlerResult
 from mec_scheduler.tasks.registry import TaskRegistry
 
 
@@ -66,6 +68,10 @@ class SleepHandler:
             time.sleep(min(0.05, payload.seconds - elapsed))
         return {"waited_seconds": round(time.monotonic() - start, 4)}
 
+    def handle(self, task: TaskRecord, cancel_signal: CancellationSignal) -> HandlerResult:
+        payload = self.payload_model.model_validate(task.payload)
+        return HandlerResult(output=self.execute(payload, cancel_signal))  # type: ignore[arg-type]
+
 
 class ComputeHandler:
     """Count primes below a bounded limit without executing caller code."""
@@ -84,6 +90,10 @@ class ComputeHandler:
             is_prime = all(candidate % divisor for divisor in range(2, int(candidate**0.5) + 1))
             prime_count += int(is_prime)
         return {"number_limit": limit, "prime_count": prime_count}
+
+    def handle(self, task: TaskRecord, cancel_signal: CancellationSignal) -> HandlerResult:
+        payload = self.payload_model.model_validate(task.payload)
+        return HandlerResult(output=self.execute(payload, cancel_signal))  # type: ignore[arg-type]
 
 
 class DataProcessingHandler:
@@ -109,6 +119,10 @@ class DataProcessingHandler:
             "min": min(values),
             "max": max(values),
         }
+
+    def handle(self, task: TaskRecord, cancel_signal: CancellationSignal) -> HandlerResult:
+        payload = self.payload_model.model_validate(task.payload)
+        return HandlerResult(output=self.execute(payload, cancel_signal))  # type: ignore[arg-type]
 
 
 builtin_registry = TaskRegistry()

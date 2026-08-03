@@ -5,6 +5,7 @@ import time
 from uuid import uuid4
 
 from mec_scheduler.domain.enums import TaskStatus, WorkerState
+from mec_scheduler.domain.models import WorkerCapability
 from mec_scheduler.queue.repository import TaskRepository
 from mec_scheduler.tasks.registry import TaskRegistry
 from mec_scheduler.worker.executor import ExecutionOutcome, execute_with_timeout
@@ -22,11 +23,12 @@ class WorkerRunner:
         repository: TaskRepository,
         registry: TaskRegistry,
         heartbeat_interval_seconds: float,
+        capability: WorkerCapability | None = None,
     ) -> None:
         self.worker_id = worker_id or f"worker-{uuid4().hex[:8]}"
         self.repository = repository
         self.registry = registry
-        self.heartbeat = HeartbeatService(repository, self.worker_id)
+        self.heartbeat = HeartbeatService(repository, self.worker_id, capability)
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
 
     def run_once(self, force_failure: str | None = None) -> bool:
@@ -37,6 +39,7 @@ class WorkerRunner:
             self.heartbeat.update(WorkerState.IDLE)
             return False
         self.heartbeat.update(WorkerState.BUSY, task.id)
+        self.repository.record_task_started(task)
         logger.info("worker_id=%s task_id=%s started", self.worker_id, task.id)
         if force_failure is not None:
             outcome_kind = ExecutionOutcome.FAILURE
@@ -47,7 +50,7 @@ class WorkerRunner:
                 handler = self.registry.get(task.task_type)
                 outcome = execute_with_timeout(
                     handler,
-                    task.payload,
+                    task,
                     task.timeout_seconds,
                     cancel_requested=lambda: self.repository.get_task(task.id).cancel_requested,
                 )

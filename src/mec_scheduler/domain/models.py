@@ -1,5 +1,6 @@
 """Persistent models used by Redis repositories and services."""
 
+import json
 from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
@@ -48,6 +49,8 @@ class TaskRecord(BaseModel):
     errors: list[ErrorRecord] = Field(default_factory=list)
     cancel_requested: bool = False
     scheduling_policy: SchedulingPolicyName | None = None
+    run_id: str | None = Field(default=None, min_length=1, max_length=128)
+    estimated_size: int | None = Field(default=None, ge=0, le=10_000_000)
 
     @field_validator("created_at", "queued_at", "started_at", "finished_at")
     @classmethod
@@ -58,10 +61,34 @@ class TaskRecord(BaseModel):
         return value
 
 
-class WorkerRecord(BaseModel):
-    """Persisted worker registration and liveness data."""
+class WorkerCapability(BaseModel):
+    """Bounded generic capability metadata shared by registration and heartbeat."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    worker_type: str = Field(default="general", min_length=1, max_length=64)
+    capacity: int = Field(default=1, ge=1, le=10_000)
+    active_tasks: int = Field(default=0, ge=0, le=10_000)
+    queue_depth: int = Field(default=0, ge=0, le=1_000_000)
+    tags: dict[str, str | int | float | bool] = Field(default_factory=dict, max_length=32)
+
+    @field_validator("tags")
+    @classmethod
+    def tags_are_bounded_json_scalars(
+        cls, value: dict[str, str | int | float | bool]
+    ) -> dict[str, str | int | float | bool]:
+        for key, tag_value in value.items():
+            if not key or len(key) > 64:
+                raise ValueError("worker tag keys must be 1-64 characters")
+            if isinstance(tag_value, str) and len(tag_value) > 256:
+                raise ValueError("worker string tag values must be at most 256 characters")
+        if len(json.dumps(value, sort_keys=True, allow_nan=False).encode()) > 4096:
+            raise ValueError("worker tags must be at most 4096 JSON bytes")
+        return value
+
+
+class WorkerRecord(WorkerCapability):
+    """Persisted worker registration and liveness data."""
 
     worker_id: str
     state: WorkerState = WorkerState.IDLE

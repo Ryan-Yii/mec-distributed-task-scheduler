@@ -8,9 +8,8 @@ from enum import Enum
 from queue import Empty
 from typing import Any
 
-from pydantic import BaseModel
-
-from mec_scheduler.tasks.base import TaskHandler
+from mec_scheduler.domain.models import TaskRecord
+from mec_scheduler.tasks.base import HandlerResult, TaskHandler
 
 
 class ExecutionOutcome(str, Enum):
@@ -32,30 +31,40 @@ class ExecutionResult:
 
 def _execute_child(
     handler: TaskHandler,
-    payload_data: dict[str, Any],
+    task_data: dict[str, Any],
     cancel_event: multiprocessing.Event,
     output: multiprocessing.Queue,
 ) -> None:
     """Execute vetted handler code in a separate, terminable process."""
     try:
-        payload: BaseModel = handler.payload_model.model_validate(payload_data)
-        result = handler.execute(payload, cancel_event)
-        output.put((ExecutionOutcome.SUCCESS.value, result, None))
+        task = TaskRecord.model_validate(task_data)
+        if callable(getattr(handler, "handle", None)):
+            result = handler.handle(task, cancel_event)
+        else:
+            payload = handler.payload_model.model_validate(task.payload)
+            result = HandlerResult(output=handler.execute(payload, cancel_event))  # type: ignore[attr-defined]
+        output.put((ExecutionOutcome.SUCCESS.value, result.output, None))
     except Exception as error:
         output.put((ExecutionOutcome.FAILURE.value, None, str(error)))
 
 
 def execute_with_timeout(
     handler: TaskHandler,
-    payload: dict[str, Any],
+    task: TaskRecord | dict[str, Any],
     timeout_seconds: float,
     cancel_requested: Callable[[], bool] | None = None,
 ) -> ExecutionResult:
     """Run one handler with a real deadline and cooperative cancellation bridge."""
+    if isinstance(task, dict):
+        # Compatibility for callers of the original executor helper.
+        task = TaskRecord(task_type=handler.task_type, payload=task)
     context = multiprocessing.get_context("spawn")
     cancel_event = context.Event()
     output = context.Queue()
-    process = context.Process(target=_execute_child, args=(handler, payload, cancel_event, output))
+    process = context.Process(
+        target=_execute_child,
+        args=(handler, task.model_dump(mode="json"), cancel_event, output),
+    )
     process.start()
     deadline = time.monotonic() + timeout_seconds
     while process.is_alive() and time.monotonic() < deadline:
